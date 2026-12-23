@@ -1,6 +1,40 @@
 const EPDB_STATUS_CLASS = ['endpoint-nx', 'endpoint-ipv4', 'endpoint-ipv6-dualstack', 'endpoint-ipv6'];
 const EPDB_STATUS_LABEL = ['-', 'IPv4', 'opt-in', 'IPv6'];
 
+const BLOOD_OUT_INITIAL = 1024 * 1024;
+const BLOOD_OUT_MAX = 16 * 1024 * 1024;
+
+// Calls a sqlreader export that writes into an output buffer. The reader returns 0 on any
+// error (buffer too small, malformed record, limit exceeded); grow the buffer and retry up to
+// BLOOD_OUT_MAX, then fail loudly. decode(mem, ptr, written) must return { result, end }.
+function bloodCallGrow(ex, initialCap, call, decode) {
+    let cap = Math.max(1024, initialCap);
+    for (;;) {
+        const ptr = ex.blood_alloc(cap, 1) >>> 0;
+        if (ptr === 0) throw new Error(`blood_sqlite: allocation of ${cap} bytes failed`);
+        try {
+            const written = call(ptr, cap) >>> 0;
+            if (written !== 0) {
+                if (written > cap) throw new Error(`blood_sqlite: wrote ${written} bytes into ${cap}-byte buffer`);
+                const { result, end } = decode(new Uint8Array(ex.memory.buffer), ptr, written);
+                if (end !== ptr + written) {
+                    throw new Error(`blood_sqlite: decoded ${end - ptr} bytes, reader wrote ${written}`);
+                }
+                return result;
+            }
+        } finally {
+            ex.blood_free(ptr, cap, 1);
+        }
+        if (cap >= BLOOD_OUT_MAX) throw new Error(`blood_sqlite: query failed even with ${cap}-byte buffer`);
+        cap = Math.min(cap * 2, BLOOD_OUT_MAX);
+    }
+}
+
+function showMatrixError(err) {
+    console.error(err);
+    document.getElementById('matrix-table-caption').textContent = `Error loading endpoint data: ${err.message}`;
+}
+
 async function initSqliteBlood() {
     if (this.sqlBlood) return;
 
@@ -34,22 +68,27 @@ async function initSqliteBlood() {
         return;
     }
 
-    // Pre-allocate reusable scratch buffers in WASM linear memory
-    const selCap = 4096;
-    const selPtr = ex.blood_alloc(selCap, 1) >>> 0;
-    const outCap = 1024 * 1024;
-    const outPtr = ex.blood_alloc(outCap, 1) >>> 0;
-
     // Read ordered service names once
-    const svcWritten = ex.sqlreader_read_services(dbPtr, dbBytes.length, outPtr, outCap) >>> 0;
-    let mem = new Uint8Array(ex.memory.buffer);
-    const serviceNames = [];
-    let p = outPtr;
-    const svcEnd = outPtr + svcWritten;
-    while (p < svcEnd) {
-        const len = mem[p++];
-        serviceNames.push(td.decode(mem.subarray(p, p + len)));
-        p += len;
+    let serviceNames;
+    try {
+        serviceNames = bloodCallGrow(
+            ex, 64 * 1024,
+            (ptr, cap) => ex.sqlreader_read_services(dbPtr, dbBytes.length, ptr, cap),
+            (mem, ptr, written) => {
+                const names = [];
+                let p = ptr;
+                const end = ptr + written;
+                while (p < end) {
+                    const len = mem[p++];
+                    names.push(td.decode(mem.subarray(p, p + len)));
+                    p += len;
+                }
+                return { result: names, end: p };
+            },
+        );
+    } catch (err) {
+        showMatrixError(err);
+        return;
     }
 
     this.sqlBlood = {
@@ -58,14 +97,14 @@ async function initSqliteBlood() {
         te,
         dbPtr,
         dbLen: dbBytes.length,
-        selPtr,
-        selCap,
-        outPtr,
-        outCap,
         serviceNames,
     };
 
-    initRegions();
+    try {
+        initRegions();
+    } catch (err) {
+        showMatrixError(err);
+    }
 }
 
 function copyToClipboard(text, element) {
@@ -83,6 +122,7 @@ function copyToClipboard(text, element) {
 }
 
 function handleCellClick(row, td) {
+    // Build comma-separated list of available hostnames
     const hostnames = [];
     if (row.endpoint_default_hostname) {
         hostnames.push(row.endpoint_default_hostname);
@@ -123,13 +163,22 @@ function setSelectedRegions(regionList) {
 }
 
 function initRegions() {
-    const { ex, td, dbPtr, dbLen, outPtr, outCap } = this.sqlBlood;
-    const written = ex.sqlreader_read_regions(dbPtr, dbLen, outPtr, outCap) >>> 0;
-    const mem = new Uint8Array(ex.memory.buffer);
+    const { ex, td, dbPtr, dbLen } = this.sqlBlood;
+    this.allRegions = bloodCallGrow(
+        ex, 64 * 1024,
+        (ptr, cap) => ex.sqlreader_read_regions(dbPtr, dbLen, ptr, cap),
+        (mem, ptr, written) => decodeRegions(mem, ptr, ptr + written, td),
+    );
 
-    this.allRegions = {};
-    let p = outPtr;
-    const end = outPtr + written;
+    try {
+        setSelectedRegions(JSON.parse(window.localStorage.getItem('regionSelection')));
+    } catch (_) {
+        setSelectedRegions(undefined);
+    }
+}
+
+function decodeRegions(mem, p, end, td) {
+    const allRegions = {};
     while (p < end) {
         const nl = mem[p++];
         const regionName = td.decode(mem.subarray(p, p + nl));
@@ -143,35 +192,25 @@ function initRegions() {
 
         const geoMatch = description.match(/\((.*)\)\s*$/);
         const shortDescription = geoMatch ? geoMatch[1] : description;
-        this.allRegions[regionName] = { regionName, partitionName, description, shortDescription };
+        allRegions[regionName] = { regionName, partitionName, description, shortDescription };
     }
-
-    try {
-        setSelectedRegions(JSON.parse(window.localStorage.getItem('regionSelection')));
-    } catch (_) {
-        setSelectedRegions(undefined);
-    }
+    return { result: allRegions, end: p };
 }
 
 function loadEndpointsTable() {
     document.getElementById('matrix-table-caption').textContent = 'Loading EPDB ...';
 
-    const { ex, td, te, dbPtr, dbLen, selPtr, outPtr, outCap, serviceNames } = this.sqlBlood;
+    const { ex, td, te, dbPtr, dbLen, serviceNames } = this.sqlBlood;
     const regionNamesOrdered = this.selectedRegions.toSorted();
     const selCount = regionNamesOrdered.length;
 
-    let mem = new Uint8Array(ex.memory.buffer);
-    let selOff = 0;
-    for (let i = 0; i < selCount; i++) {
-        const rb = te.encode(regionNamesOrdered[i]);
-        mem[selPtr + selOff++] = rb.length;
-        mem.set(rb, selPtr + selOff);
-        selOff += rb.length;
+    let cells;
+    try {
+        cells = queryMatrix(ex, td, te, dbPtr, dbLen, serviceNames.length, regionNamesOrdered);
+    } catch (err) {
+        showMatrixError(err);
+        return;
     }
-
-    // Single WASM call scans the unmodified SQLite B-tree and returns all selected cells
-    const written = ex.sqlreader_query_matrix(dbPtr, dbLen, selPtr, selOff, outPtr, outCap) >>> 0;
-    mem = new Uint8Array(ex.memory.buffer);
 
     const headTr = document.createElement('tr');
     headTr.appendChild(document.createElement('th')).textContent = 'Service';
@@ -188,7 +227,7 @@ function loadEndpointsTable() {
     }
 
     const fragment = document.createDocumentFragment();
-    let p = outPtr;
+    let ci = 0;
 
     for (let si = 0; si < serviceNames.length; si++) {
         const serviceName = serviceNames[si];
@@ -197,17 +236,7 @@ function loadEndpointsTable() {
 
         for (let ri = 0; ri < selCount; ri++) {
             const regionName = regionNamesOrdered[ri];
-            const fsByte = mem[p++];
-            const status = fsByte >> 4;
-            const flags = fsByte & 0x0f;
-
-            const defLen = mem[p++];
-            const defHost = defLen === 0 ? null : td.decode(mem.subarray(p, p + defLen));
-            p += defLen;
-
-            const dsLen = mem[p++];
-            const dsHost = dsLen === 0 ? null : td.decode(mem.subarray(p, p + dsLen));
-            p += dsLen;
+            const [status, flags, defHost, dsHost] = cells[ci++];
 
             const row = {
                 service_name: serviceName,
@@ -221,6 +250,8 @@ function loadEndpointsTable() {
             };
 
             const tdEl = tr.insertCell(-1);
+
+            // Add click-to-copy handler
             tdEl.style.cursor = 'pointer';
             tdEl.title = 'Click to copy hostname(s)';
             tdEl.onclick = () => handleCellClick(row, tdEl);
@@ -239,6 +270,51 @@ function loadEndpointsTable() {
     document.getElementById('matrix-table-head').replaceChildren(headTr);
     document.getElementById('matrix-table-body').replaceChildren(fragment);
     document.getElementById('matrix-table-caption').textContent = 'AWS Service APIs Public Endpoints';
+}
+
+// Encode the sorted selection, run one matrix query (grow-and-retry on the output buffer),
+// and decode exactly serviceCount * selected.length cells. Throws on any reader error.
+function queryMatrix(ex, td, te, dbPtr, dbLen, serviceCount, regionNamesOrdered) {
+    const selCount = regionNamesOrdered.length;
+    if (selCount === 0) return [];
+    const encoded = regionNamesOrdered.map((r) => te.encode(r));
+    const selLen = encoded.reduce((n, rb) => n + 1 + rb.length, 0);
+    const selPtr = ex.blood_alloc(selLen, 1) >>> 0;
+    if (selPtr === 0) throw new Error('blood_sqlite: selection allocation failed');
+    try {
+        const mem = new Uint8Array(ex.memory.buffer);
+        let off = selPtr;
+        for (const rb of encoded) {
+            if (rb.length > 255) throw new Error('blood_sqlite: region name too long');
+            mem[off++] = rb.length;
+            mem.set(rb, off);
+            off += rb.length;
+        }
+        const expectedCells = serviceCount * selCount;
+        return bloodCallGrow(
+            ex, Math.max(BLOOD_OUT_INITIAL, expectedCells * 96),
+            (ptr, cap) => ex.sqlreader_query_matrix(dbPtr, dbLen, selPtr, selLen, ptr, cap),
+            (m, ptr, written) => {
+                const end = ptr + written;
+                const out = new Array(expectedCells);
+                let p = ptr;
+                for (let i = 0; i < expectedCells; i++) {
+                    if (p + 3 > end) throw new Error('blood_sqlite: truncated matrix output');
+                    const fsByte = m[p++];
+                    const defLen = m[p++];
+                    const defHost = defLen === 0 ? null : td.decode(m.subarray(p, p + defLen));
+                    p += defLen;
+                    const dsLen = m[p++];
+                    const dsHost = dsLen === 0 ? null : td.decode(m.subarray(p, p + dsLen));
+                    p += dsLen;
+                    out[i] = [fsByte >> 4, fsByte & 0x0f, defHost, dsHost];
+                }
+                return { result: out, end: p };
+            },
+        );
+    } finally {
+        ex.blood_free(selPtr, selLen, 1);
+    }
 }
 
 function createTooltipDivForRow(row) {

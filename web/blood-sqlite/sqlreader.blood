@@ -339,13 +339,15 @@ priv fn emit_region_record(buf: [u8], rec_off: u64, rec_len: u64, mut out: [u8],
     let offs: [u64; 4] = [0u64; 4]
     let lens: [u64; 4] = [0u64; 4]
     let ncols: u64 = decode_record_fields(buf, rec_off, rec_len, 3u64, mut sts, mut offs, mut lens)
-    if ncols < 3u64 { return }
+    if out_pos[1u64] != 0u64 { return }
+    if ncols < 3u64 { out_pos[1u64] = 1u64
+        return }
     let pos: u64 = out_pos[0u64]
     let c: u64 = 0u64
     while c < 3u64 {
         let flen: u64 = lens[c]
         if flen > 255u64 || pos + 1u64 + flen > out.len {
-            out_pos[0u64] = 0u64
+            out_pos[1u64] = 1u64
             return
         }
         out[pos] = flen.to_u8()
@@ -356,6 +358,7 @@ priv fn emit_region_record(buf: [u8], rec_off: u64, rec_len: u64, mut out: [u8],
 }
 
 priv fn walk_region_page(db: [u8], meta: DbMeta, pg: u64, mut out: [u8], mut out_pos: [u64], mut scratch: [u8]) {
+    if out_pos[1u64] != 0u64 { return }
     if pg < 1u64 || pg > meta.page_count { return }
     let pg_off: u64 = (pg - 1u64) * meta.page_size
     let hdr_off: u64 = if pg == 1u64 { pg_off + SQLITE_HEADER_SIZE } else { pg_off }
@@ -384,7 +387,7 @@ priv fn walk_region_page(db: [u8], meta: DbMeta, pg: u64, mut out: [u8], mut out
                 )
                 if n == payload_len {
                     emit_region_record(scratch, 0u64, payload_len, mut out, mut out_pos)
-                }
+                } else { out_pos[1u64] = 1u64 }
             }
             i += 1u64
         }
@@ -407,7 +410,7 @@ priv fn walk_region_page(db: [u8], meta: DbMeta, pg: u64, mut out: [u8], mut out
                 )
                 if n == payload_len {
                     emit_region_record(scratch, 0u64, payload_len, mut out, mut out_pos)
-                }
+                } else { out_pos[1u64] = 1u64 }
             }
             i += 1u64
         }
@@ -440,7 +443,7 @@ priv fn walk_region_page(db: [u8], meta: DbMeta, pg: u64, mut out: [u8], mut out
                 )
                 if n == payload_len {
                     emit_region_record(scratch, 0u64, payload_len, mut out, mut out_pos)
-                }
+                } else { out_pos[1u64] = 1u64 }
             }
             i += 1u64
         }
@@ -463,16 +466,19 @@ priv fn emit_service_if_new(
     let offs: [u64; 2] = [0u64; 2]
     let lens: [u64; 2] = [0u64; 2]
     let ncols: u64 = decode_record_fields(buf, rec_off, rec_len, 1u64, mut sts, mut offs, mut lens)
-    if ncols < 1u64 { return }
+    if state[3u64] != 0u64 { return }
+    if ncols < 1u64 { state[3u64] = 1u64
+        return }
     let slen: u64 = lens[0u64]
     let soff: u64 = offs[0u64]
     if state[2u64] != 0u64 && bytes_eq(buf, soff, slen, prev_svc, 0u64, state[1u64]) {
         return
     }
-    if slen > 255u64 { return }
+    if slen > 255u64 { state[3u64] = 1u64
+        return }
     let pos: u64 = state[0u64]
     if pos + 1u64 + slen > out.len {
-        state[0u64] = 0u64
+        state[3u64] = 1u64
         return
     }
     out[pos] = slen.to_u8()
@@ -491,6 +497,7 @@ priv fn walk_services_page(
     mut out: [u8],
     mut scratch: [u8]
 ) {
+    if state[3u64] != 0u64 { return }
     if pg < 1u64 || pg > meta.page_count { return }
     let pg_off: u64 = (pg - 1u64) * meta.page_size
     let hdr_off: u64 = if pg == 1u64 { pg_off + SQLITE_HEADER_SIZE } else { pg_off }
@@ -518,7 +525,7 @@ priv fn walk_services_page(
                 )
                 if n == payload_len {
                     emit_service_if_new(scratch, 0u64, payload_len, mut prev_svc, mut state, mut out)
-                }
+                } else { state[3u64] = 1u64 }
             }
             i += 1u64
         }
@@ -540,7 +547,7 @@ priv fn walk_services_page(
                 )
                 if n == payload_len {
                     emit_service_if_new(scratch, 0u64, payload_len, mut prev_svc, mut state, mut out)
-                }
+                } else { state[3u64] = 1u64 }
             }
             i += 1u64
         }
@@ -581,10 +588,12 @@ priv fn process_endpoint_record(
     if qstate[3u64] != 0u64 { return }
     // Decode just cols 0 & 1 first to check service group and region match!
     let rec_end: u64 = rec_off + rec_len
-    if rec_end > buf.len { return }
+    if rec_end > buf.len { qstate[3u64] = 1u64
+        return }
     let hdr_v: VarintRes = read_varint(buf, rec_off, rec_end)
     let hdr_end: u64 = rec_off + hdr_v.val
-    if hdr_end > rec_end { return }
+    if hdr_end > rec_end { qstate[3u64] = 1u64
+        return }
 
     let s0: VarintRes = read_varint(buf, hdr_v.next, hdr_end)
     let s1: VarintRes = read_varint(buf, s0.next, hdr_end)
@@ -592,13 +601,18 @@ priv fn process_endpoint_record(
     let reg_len: u64 = serial_type_len(s1.val)
     let svc_off: u64 = hdr_end
     let reg_off: u64 = hdr_end + svc_len
-    if reg_off + reg_len > rec_end { return }
+    if reg_off + reg_len > rec_end { qstate[3u64] = 1u64
+        return }
 
     // Check if service changed
     if qstate[2u64] == 0u64 || !bytes_eq(buf, svc_off, svc_len, cur_svc, 0u64, qstate[1u64]) {
         if qstate[2u64] != 0u64 && qstate[4u64] < sel_count {
             emit_empty_cells(sel_count - qstate[4u64], mut out, mut qstate)
             if qstate[3u64] != 0u64 { return }
+        }
+        if svc_len > 255u64 {
+            qstate[3u64] = 1u64
+            return
         }
         if svc_len <= 255u64 {
             let _ = copy_bytes(buf, svc_off, svc_len, mut cur_svc, 0u64)
@@ -710,6 +724,7 @@ priv fn walk_matrix_page(
     mut out: [u8],
     mut scratch: [u8]
 ) {
+    if qstate[3u64] != 0u64 { return }
     if qstate[3u64] != 0u64 || pg < 1u64 || pg > meta.page_count { return }
     let pg_off: u64 = (pg - 1u64) * meta.page_size
     let hdr_off: u64 = if pg == 1u64 { pg_off + SQLITE_HEADER_SIZE } else { pg_off }
@@ -747,7 +762,7 @@ priv fn walk_matrix_page(
                         scratch, 0u64, payload_len, selected_regions, sel_offs, sel_lens, sel_count,
                         mut cur_svc, mut qstate, mut out
                     )
-                }
+                } else { qstate[3u64] = 1u64 }
             }
             i += 1u64
         }
@@ -778,7 +793,7 @@ priv fn walk_matrix_page(
                         scratch, 0u64, payload_len, selected_regions, sel_offs, sel_lens, sel_count,
                         mut cur_svc, mut qstate, mut out
                     )
-                }
+                } else { qstate[3u64] = 1u64 }
             }
             if qstate[3u64] != 0u64 { return }
             i += 1u64
@@ -800,9 +815,10 @@ pub fn sqlreader_validate(db: [u8]) -> u32 {
 pub fn sqlreader_read_regions(db: [u8], mut out: [u8]) -> u32 {
     let meta = load_meta(db)
     if !meta.valid { return 0u32 }
-    let out_pos: [u64; 1] = [0u64]
+    let out_pos: [u64; 2] = [0u64, 0u64]
     let scratch: [u8; 4096] = [0u8; 4096]
     walk_region_page(db, meta, meta.region_root, mut out, mut out_pos, mut scratch)
+    if out_pos[1u64] != 0u64 { return 0u32 }
     out_pos[0u64].to_u32()
 }
 
@@ -811,9 +827,10 @@ pub fn sqlreader_read_services(db: [u8], mut out: [u8]) -> u32 {
     let meta = load_meta(db)
     if !meta.valid { return 0u32 }
     let prev_svc: [u8; 256] = [0u8; 256]
-    let state: [u64; 3] = [0u64, 0u64, 0u64]
+    let state: [u64; 4] = [0u64, 0u64, 0u64, 0u64]
     let scratch: [u8; 4096] = [0u8; 4096]
     walk_services_page(db, meta, meta.endpoint_root, mut prev_svc, mut state, mut out, mut scratch)
+    if state[3u64] != 0u64 { return 0u32 }
     state[0u64].to_u32()
 }
 
@@ -823,11 +840,12 @@ pub fn sqlreader_query_matrix(db: [u8], selected_regions: [u8], mut out: [u8]) -
     if !meta.valid { return 0u32 }
     if selected_regions.len == 0u64 { return 0u32 }
 
-    let sel_offs: [u64; 128] = [0u64; 128]
-    let sel_lens: [u64; 128] = [0u64; 128]
+    let sel_offs: [u64; 256] = [0u64; 256]
+    let sel_lens: [u64; 256] = [0u64; 256]
     let sel_count: u64 = 0u64
     let p: u64 = 0u64
-    while p < selected_regions.len && sel_count < 128u64 {
+    while p < selected_regions.len {
+        if sel_count >= 256u64 { return 0u32 }
         let slen: u64 = selected_regions[p].to_u64()
         p += 1u64
         if p + slen > selected_regions.len { return 0u32 }
