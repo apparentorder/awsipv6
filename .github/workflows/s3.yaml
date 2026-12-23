@@ -1,6 +1,12 @@
 name: deploy to awsipv6 s3
 on:
   workflow_dispatch:
+    inputs:
+      skip_get:
+        description: 'Skip data fetch and reuse existing S3 data'
+        required: false
+        default: false
+        type: boolean
   schedule:
     - cron: '42 3 * * 2-6'
 
@@ -34,11 +40,22 @@ jobs:
           tar xf zola.tgz
           sudo install -m 755 zola /usr/local/bin/
       - name: build beta
+        env:
+          SKIP_GET: ${{ inputs.skip_get }}
         run: |
           source .venv/bin/activate
-          bash awsipv6-update.sh
+          if [ "$SKIP_GET" = "true" ]; then
+            bash awsipv6-update.sh --skip-get
+          else
+            bash awsipv6-update.sh
+          fi
       - name: build live
+        env:
+          SKIP_GET: ${{ inputs.skip_get }}
         run: |
           source .venv/bin/activate
-          bash awsipv6-update.sh --live
-
+          if [ "$SKIP_GET" = "true" ]; then
+            bash awsipv6-update.sh --live --skip-get
+          else
+            bash awsipv6-update.sh --live
+          fi
