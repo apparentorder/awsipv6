@@ -1,7 +1,7 @@
 {
   "dependencies": {
-    "@tailwindcss/cli": "^4.3.3",
-    "aws-cdk": "^2.1143.0",
+    "@tailwindcss/cli": "^4.3.5",
+    "aws-cdk": "^2.1151.0",
     "htmx.org": "^2.0.11"
   }
 }
