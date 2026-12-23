@@ -144,8 +144,13 @@ priv fn parse_header(db: [u8]) -> DbMeta {
     let reserved: u64 = db[20u64].to_u64()
     if reserved >= page_size { return bad }
     let usable: u64 = page_size - reserved
+    // Reject truncated/extended files: length must be a whole number of pages ...
+    if db.len < page_size || db.len % page_size != 0u64 { return bad }
     let pc: u64 = db.len / page_size
     if pc == 0u64 { return bad }
+    // ... and must match the in-header database size (bytes 28-31) when present.
+    let header_pages: u64 = read_u32_be(db, 28u64)
+    if header_pages > 0u64 && header_pages != pc { return bad }
     DbMeta {
         valid: true,
         page_size: page_size,
@@ -258,10 +263,13 @@ priv fn check_schema_record(buf: [u8], rec_off: u64, rec_len: u64, mut roots: [u
 }
 
 priv fn scan_schema_page(db: [u8], meta: DbMeta, pg: u64, mut roots: [u64], mut scratch: [u8]) {
-    if pg < 1u64 || pg > meta.page_count { return }
+    if roots[2u64] != 0u64 { return }
+    if pg < 1u64 || pg > meta.page_count { roots[2u64] = 1u64
+        return }
     let pg_off: u64 = (pg - 1u64) * meta.page_size
     let hdr_off: u64 = if pg == 1u64 { pg_off + SQLITE_HEADER_SIZE } else { pg_off }
-    if hdr_off + 8u64 > db.len { return }
+    if hdr_off + 8u64 > db.len { roots[2u64] = 1u64
+        return }
     let ptype: u8 = db[hdr_off]
     let num_cells: u64 = read_u16_be(db, hdr_off + 3u64)
 
@@ -297,20 +305,22 @@ priv fn scan_schema_page(db: [u8], meta: DbMeta, pg: u64, mut roots: [u64], mut 
                 )
                 if n == payload_len {
                     check_schema_record(scratch, 0u64, payload_len, mut roots)
-                }
+                } else { roots[2u64] = 1u64 }
             }
             i += 1u64
         }
+    } else { // Unexpected/corrupt page type
+        roots[2u64] = 1u64
     }
 }
 
 priv fn load_meta(db: [u8]) -> DbMeta {
     let meta = parse_header(db)
     if !meta.valid { return meta }
-    let roots: [u64; 2] = [0u64, 0u64]
+    let roots: [u64; 3] = [0u64, 0u64, 0u64]
     let scratch: [u8; 4096] = [0u8; 4096]
     scan_schema_page(db, meta, 1u64, mut roots, mut scratch)
-    if roots[0u64] == 0u64 || roots[1u64] == 0u64 {
+    if roots[2u64] != 0u64 || roots[0u64] == 0u64 || roots[1u64] == 0u64 {
         return DbMeta {
             valid: false,
             page_size: meta.page_size,
@@ -359,7 +369,8 @@ priv fn emit_region_record(buf: [u8], rec_off: u64, rec_len: u64, mut out: [u8],
 
 priv fn walk_region_page(db: [u8], meta: DbMeta, pg: u64, mut out: [u8], mut out_pos: [u64], mut scratch: [u8]) {
     if out_pos[1u64] != 0u64 { return }
-    if pg < 1u64 || pg > meta.page_count { return }
+    if pg < 1u64 || pg > meta.page_count { out_pos[1u64] = 1u64
+        return }
     let pg_off: u64 = (pg - 1u64) * meta.page_size
     let hdr_off: u64 = if pg == 1u64 { pg_off + SQLITE_HEADER_SIZE } else { pg_off }
     let ptype: u8 = db[hdr_off]
@@ -447,6 +458,8 @@ priv fn walk_region_page(db: [u8], meta: DbMeta, pg: u64, mut out: [u8], mut out
             }
             i += 1u64
         }
+    } else { // Unexpected/corrupt page type
+        out_pos[1u64] = 1u64
     }
 }
 
@@ -498,7 +511,8 @@ priv fn walk_services_page(
     mut scratch: [u8]
 ) {
     if state[3u64] != 0u64 { return }
-    if pg < 1u64 || pg > meta.page_count { return }
+    if pg < 1u64 || pg > meta.page_count { state[3u64] = 1u64
+        return }
     let pg_off: u64 = (pg - 1u64) * meta.page_size
     let hdr_off: u64 = if pg == 1u64 { pg_off + SQLITE_HEADER_SIZE } else { pg_off }
     let ptype: u8 = db[hdr_off]
@@ -551,6 +565,8 @@ priv fn walk_services_page(
             }
             i += 1u64
         }
+    } else { // Unexpected/corrupt page type
+        state[3u64] = 1u64
     }
 }
 
@@ -725,7 +741,8 @@ priv fn walk_matrix_page(
     mut scratch: [u8]
 ) {
     if qstate[3u64] != 0u64 { return }
-    if qstate[3u64] != 0u64 || pg < 1u64 || pg > meta.page_count { return }
+    if pg < 1u64 || pg > meta.page_count { qstate[3u64] = 1u64
+        return }
     let pg_off: u64 = (pg - 1u64) * meta.page_size
     let hdr_off: u64 = if pg == 1u64 { pg_off + SQLITE_HEADER_SIZE } else { pg_off }
     let ptype: u8 = db[hdr_off]
@@ -798,6 +815,8 @@ priv fn walk_matrix_page(
             if qstate[3u64] != 0u64 { return }
             i += 1u64
         }
+    } else { // Unexpected/corrupt page type
+        qstate[3u64] = 1u64
     }
 }
 

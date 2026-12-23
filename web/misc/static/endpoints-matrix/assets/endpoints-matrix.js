@@ -35,8 +35,9 @@ function showMatrixError(err) {
     document.getElementById('matrix-table-caption').textContent = `Error loading endpoint data: ${err.message}`;
 }
 
+// Returns true on success, false on failure (the error message stays in #matrix-table-caption).
 async function initSqliteBlood() {
-    if (this.sqlBlood) return;
+    if (this.sqlBlood) return true;
 
     document.getElementById('matrix-table-caption').textContent = 'Fetching EPDB ...';
 
@@ -52,7 +53,7 @@ async function initSqliteBlood() {
 
     if (!dbResp.ok) {
         document.getElementById('matrix-table-caption').textContent = 'Could not load SQLite file.';
-        return;
+        return false;
     }
 
     const dbBytes = new Uint8Array(await dbResp.arrayBuffer());
@@ -65,7 +66,7 @@ async function initSqliteBlood() {
 
     if (ex.sqlreader_validate(dbPtr, dbBytes.length) !== 1) {
         document.getElementById('matrix-table-caption').textContent = 'Invalid SQLite file.';
-        return;
+        return false;
     }
 
     // Read ordered service names once
@@ -88,7 +89,7 @@ async function initSqliteBlood() {
         );
     } catch (err) {
         showMatrixError(err);
-        return;
+        return false;
     }
 
     this.sqlBlood = {
@@ -104,7 +105,10 @@ async function initSqliteBlood() {
         initRegions();
     } catch (err) {
         showMatrixError(err);
+        this.sqlBlood = undefined;
+        return false;
     }
+    return true;
 }
 
 function copyToClipboard(text, element) {
@@ -502,7 +506,10 @@ document.addEventListener('keydown', function(event) {
     });
 });
 
-initSqliteBlood().then(() => {
+initSqliteBlood().then((ok) => {
+    if (!ok) return;
     loadEndpointsTable();
     populateRegionDropdown();
+}).catch((err) => {
+    showMatrixError(err);
 });

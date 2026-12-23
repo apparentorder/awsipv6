@@ -10,7 +10,7 @@ Built with `blood 0.0.19 (#5e13f0cd, store vintage #c0ae8ad1)`.
 ## Prebuilt artifact
 
 Committed at `web/misc/static/endpoints-matrix/assets/blood_sqlite.wasm`
-(16,787 bytes, SHA-256 `6094895c2e6d8739f6832aeb7663c75ecb6a650f3faa277229a89069441aef09`)
+(16,999 bytes, SHA-256 `cc6539743aac90ec84ab68c213c1d8a724a8d6b823cfcefc6cf30b5c57dce38d`)
 so CI/deploy does not need the Blood compiler.
 
 ## Rebuild
