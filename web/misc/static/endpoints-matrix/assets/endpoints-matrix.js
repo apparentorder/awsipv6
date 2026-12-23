@@ -111,6 +111,16 @@ async function initSqliteBlood() {
     return true;
 }
 
+const matrixCellData = new WeakMap();
+const TOOLTIP_SHOW_DELAY_MS = 200;
+const TOOLTIP_HIDE_DELAY_MS = 100;
+
+let sharedTooltipEl = null;
+let tooltipShowTimer = null;
+let tooltipHideTimer = null;
+let activeTooltipCell = null;
+let matrixTooltipDelegationReady = false;
+
 function copyToClipboard(text, element) {
     navigator.clipboard.writeText(text).then(() => {
         if (element) {
@@ -138,6 +148,210 @@ function handleCellClick(row, td) {
     if (hostnames.length > 0) {
         copyToClipboard(hostnames.join(', '), td);
     }
+}
+
+function getSharedTooltip() {
+    if (sharedTooltipEl) return sharedTooltipEl;
+
+    const tip = document.createElement('div');
+    tip.id = 'matrix-shared-tooltip';
+    tip.className = 'tooltip matrix-shared-tooltip';
+    tip.setAttribute('role', 'tooltip');
+
+    tip.addEventListener('pointerenter', () => {
+        clearTimeout(tooltipHideTimer);
+        tooltipHideTimer = null;
+    });
+    tip.addEventListener('pointerleave', (event) => {
+        if (activeTooltipCell && event.relatedTarget instanceof Node && activeTooltipCell.contains(event.relatedTarget)) {
+            return;
+        }
+        scheduleHideSharedTooltip();
+    });
+
+    document.body.appendChild(tip);
+    sharedTooltipEl = tip;
+    return tip;
+}
+
+function clearTooltipTimers() {
+    clearTimeout(tooltipShowTimer);
+    clearTimeout(tooltipHideTimer);
+    tooltipShowTimer = null;
+    tooltipHideTimer = null;
+}
+
+function hideSharedTooltip() {
+    clearTooltipTimers();
+    activeTooltipCell = null;
+    if (!sharedTooltipEl) return;
+    sharedTooltipEl.classList.remove('tooltip-visible');
+    sharedTooltipEl.replaceChildren();
+}
+
+function scheduleHideSharedTooltip() {
+    clearTimeout(tooltipHideTimer);
+    tooltipHideTimer = setTimeout(hideSharedTooltip, TOOLTIP_HIDE_DELAY_MS);
+}
+
+function positionSharedTooltip(anchorEl) {
+    const tip = getSharedTooltip();
+    const margin = 8;
+    const gap = 8;
+    const rect = anchorEl.getBoundingClientRect();
+    const tipRect = tip.getBoundingClientRect();
+
+    let top = rect.bottom + gap;
+    let left = rect.left;
+
+    if (left + tipRect.width > window.innerWidth - margin) {
+        left = window.innerWidth - tipRect.width - margin;
+    }
+    if (left < margin) left = margin;
+
+    if (top + tipRect.height > window.innerHeight - margin) {
+        top = rect.top - tipRect.height - gap;
+    }
+    if (top < margin) top = margin;
+
+    tip.style.top = `${Math.round(top)}px`;
+    tip.style.left = `${Math.round(left)}px`;
+}
+
+function fillSharedTooltip(row) {
+    const tip = getSharedTooltip();
+    tip.replaceChildren();
+
+    const table = tip.appendChild(document.createElement('table'));
+
+    const caption = table.appendChild(document.createElement('caption'));
+    caption.textContent = `${row.service_name} @ ${row.region_name}`;
+    caption.classList.add('matrix-tooltip-head');
+
+    const tbody = table.appendChild(document.createElement('tbody'));
+    tbody.classList.add('matrix-tooltip-endpoints');
+
+    const trDefault = tbody.appendChild(document.createElement('tr'));
+
+    const tdDefault = trDefault.appendChild(document.createElement('td'));
+    tdDefault.textContent = 'default';
+
+    const tdDefaultHostname = trDefault.appendChild(document.createElement('td'));
+    const codeDefaultHostname = tdDefaultHostname.appendChild(document.createElement('code'));
+    codeDefaultHostname.textContent = row.endpoint_default_hostname;
+    codeDefaultHostname.title = 'Click to copy';
+    codeDefaultHostname.style.cursor = 'pointer';
+    codeDefaultHostname.onclick = () => copyToClipboard(row.endpoint_default_hostname, codeDefaultHostname);
+
+    const tdDefaultExtra = trDefault.appendChild(document.createElement('td'));
+
+    if (row.endpoint_default_has_ipv6 && row.endpoint_default_has_ipv4) {
+        tdDefaultExtra.textContent = 'IPv4, IPv6';
+        codeDefaultHostname.classList.add('endpoint-ipv6');
+    } else if (row.endpoint_default_has_ipv6) {
+        tdDefaultExtra.textContent = 'IPv6 ONLY';
+        codeDefaultHostname.classList.add('endpoint-ipv6');
+    } else if (row.endpoint_default_has_ipv4) {
+        tdDefaultExtra.textContent = 'IPv4';
+        codeDefaultHostname.classList.add('endpoint-ipv4');
+    } else {
+        tdDefaultExtra.textContent = '-';
+        codeDefaultHostname.classList.add('endpoint-nx');
+    }
+
+    const trDualstack = tbody.appendChild(document.createElement('tr'));
+
+    const tdDualstack = trDualstack.appendChild(document.createElement('td'));
+    tdDualstack.textContent = 'dualstack (opt-in)';
+
+    const tdDualstackHostname = trDualstack.appendChild(document.createElement('td'));
+    const codeDualstackHostname = tdDualstackHostname.appendChild(document.createElement('code'));
+    codeDualstackHostname.textContent = row.endpoint_dualstack_hostname;
+    codeDualstackHostname.title = 'Click to copy';
+    codeDualstackHostname.style.cursor = 'pointer';
+    codeDualstackHostname.onclick = () => copyToClipboard(row.endpoint_dualstack_hostname, codeDualstackHostname);
+
+    const tdDualstackExtra = trDualstack.appendChild(document.createElement('td'));
+
+    if (row.endpoint_dualstack_has_ipv6 && row.endpoint_dualstack_has_ipv4) {
+        tdDualstackExtra.textContent = 'IPv4, IPv6';
+        codeDualstackHostname.classList.add('endpoint-ipv6-dualstack');
+    } else if (row.endpoint_dualstack_has_ipv6) {
+        tdDualstackExtra.textContent = 'IPv6 ONLY';
+        codeDualstackHostname.classList.add('endpoint-ipv6-dualstack');
+    } else if (row.endpoint_dualstack_has_ipv4) {
+        tdDualstackExtra.textContent = 'IPv4 ONLY';
+        codeDualstackHostname.classList.add('endpoint-ipv4');
+    } else {
+        tdDualstackExtra.textContent = '-';
+        codeDualstackHostname.classList.add('endpoint-nx');
+    }
+}
+
+function showSharedTooltip(td) {
+    const row = matrixCellData.get(td);
+    if (!row) return;
+
+    clearTooltipTimers();
+    fillSharedTooltip(row);
+    const tip = getSharedTooltip();
+    // Size is measurable while hidden; position before revealing to avoid a 0,0 flash.
+    tip.classList.remove('tooltip-visible');
+    tip.style.top = '0px';
+    tip.style.left = '0px';
+    positionSharedTooltip(td);
+    tip.classList.add('tooltip-visible');
+    activeTooltipCell = td;
+}
+
+function scheduleShowSharedTooltip(td) {
+    clearTimeout(tooltipShowTimer);
+    tooltipShowTimer = setTimeout(() => showSharedTooltip(td), TOOLTIP_SHOW_DELAY_MS);
+}
+
+function initMatrixTooltipDelegation() {
+    if (matrixTooltipDelegationReady) return;
+    matrixTooltipDelegationReady = true;
+
+    const tbody = document.getElementById('matrix-table-body');
+
+    tbody.addEventListener('pointerover', (event) => {
+        const td = event.target.closest('td');
+        if (!td || !tbody.contains(td) || !matrixCellData.has(td)) return;
+
+        const fromTd = event.relatedTarget instanceof Element ? event.relatedTarget.closest('td') : null;
+        if (fromTd === td) return;
+
+        clearTimeout(tooltipHideTimer);
+        tooltipHideTimer = null;
+        scheduleShowSharedTooltip(td);
+    });
+
+    tbody.addEventListener('pointerout', (event) => {
+        const td = event.target.closest('td');
+        if (!td || !tbody.contains(td) || !matrixCellData.has(td)) return;
+
+        const toTd = event.relatedTarget instanceof Element ? event.relatedTarget.closest('td') : null;
+        if (toTd === td) return;
+
+        if (sharedTooltipEl && event.relatedTarget instanceof Node && sharedTooltipEl.contains(event.relatedTarget)) {
+            return;
+        }
+
+        clearTimeout(tooltipShowTimer);
+        tooltipShowTimer = null;
+        scheduleHideSharedTooltip();
+    });
+
+    tbody.addEventListener('click', (event) => {
+        const td = event.target.closest('td');
+        if (!td || !tbody.contains(td)) return;
+        const row = matrixCellData.get(td);
+        if (row) handleCellClick(row, td);
+    });
+
+    window.addEventListener('scroll', hideSharedTooltip, true);
+    window.addEventListener('resize', hideSharedTooltip);
 }
 
 function setSelectedRegions(regionList) {
@@ -203,6 +417,7 @@ function decodeRegions(mem, p, end, td) {
 
 function loadEndpointsTable() {
     document.getElementById('matrix-table-caption').textContent = 'Loading EPDB ...';
+    hideSharedTooltip();
 
     const { ex, td, te, dbPtr, dbLen, serviceNames } = this.sqlBlood;
     const regionNamesOrdered = this.selectedRegions.toSorted();
@@ -253,21 +468,13 @@ function loadEndpointsTable() {
                 endpoint_dualstack_has_ipv4: (flags & 8) ? 1 : 0,
             };
 
+            // Minimal cell markup: status label only. Tooltip content lives in one shared element.
             const tdEl = tr.insertCell(-1);
-
-            // Add click-to-copy handler
             tdEl.style.cursor = 'pointer';
             tdEl.title = 'Click to copy hostname(s)';
-            tdEl.onclick = () => handleCellClick(row, tdEl);
-
-            const endpointClassDiv = tdEl.appendChild(document.createElement('div'));
-            const endpointClassSpan = endpointClassDiv.appendChild(document.createElement('span'));
-
             tdEl.classList.add(EPDB_STATUS_CLASS[status]);
-            endpointClassSpan.textContent = EPDB_STATUS_LABEL[status];
-
-            tdEl.classList.add('tooltip-container');
-            tdEl.appendChild(createTooltipDivForRow(row));
+            tdEl.textContent = EPDB_STATUS_LABEL[status];
+            matrixCellData.set(tdEl, row);
         }
     }
 
@@ -319,78 +526,6 @@ function queryMatrix(ex, td, te, dbPtr, dbLen, serviceCount, regionNamesOrdered)
     } finally {
         ex.blood_free(selPtr, selLen, 1);
     }
-}
-
-function createTooltipDivForRow(row) {
-    const tooltipDiv = document.createElement('div');
-    tooltipDiv.classList.add('tooltip');
-
-    const table = tooltipDiv.appendChild(document.createElement('table'));
-
-    const caption = table.appendChild(document.createElement('caption'));
-    caption.textContent = `${row.service_name} @ ${row.region_name}`;
-    caption.classList.add('matrix-tooltip-head');
-
-    const tbody = table.appendChild(document.createElement('tbody'));
-    tbody.classList.add('matrix-tooltip-endpoints');
-
-    const trDefault = tbody.appendChild(document.createElement('tr'));
-
-    const tdDefault = trDefault.appendChild(document.createElement('td'));
-    tdDefault.textContent = 'default';
-
-    const tdDefaultHostname = trDefault.appendChild(document.createElement('td'));
-    const codeDefaultHostname = tdDefaultHostname.appendChild(document.createElement('code'));
-    codeDefaultHostname.textContent = row.endpoint_default_hostname;
-    codeDefaultHostname.title = 'Click to copy';
-    codeDefaultHostname.style.cursor = 'pointer';
-    codeDefaultHostname.onclick = () => copyToClipboard(row.endpoint_default_hostname, codeDefaultHostname);
-
-    const tdDefaultExtra = trDefault.appendChild(document.createElement('td'));
-
-    if (row.endpoint_default_has_ipv6 && row.endpoint_default_has_ipv4) {
-        tdDefaultExtra.textContent = 'IPv4, IPv6';
-        codeDefaultHostname.classList.add('endpoint-ipv6');
-    } else if (row.endpoint_default_has_ipv6) {
-        tdDefaultExtra.textContent = 'IPv6 ONLY';
-        codeDefaultHostname.classList.add('endpoint-ipv6');
-    } else if (row.endpoint_default_has_ipv4) {
-        tdDefaultExtra.textContent = 'IPv4';
-        codeDefaultHostname.classList.add('endpoint-ipv4');
-    } else {
-        tdDefaultExtra.textContent = '-';
-        codeDefaultHostname.classList.add('endpoint-nx');
-    }
-
-    const trDualstack = tbody.appendChild(document.createElement('tr'));
-
-    const tdDualstack = trDualstack.appendChild(document.createElement('td'));
-    tdDualstack.textContent = 'dualstack (opt-in)';
-
-    const tdDualstackHostname = trDualstack.appendChild(document.createElement('td'));
-    const codeDualstackHostname = tdDualstackHostname.appendChild(document.createElement('code'));
-    codeDualstackHostname.textContent = row.endpoint_dualstack_hostname;
-    codeDualstackHostname.title = 'Click to copy';
-    codeDualstackHostname.style.cursor = 'pointer';
-    codeDualstackHostname.onclick = () => copyToClipboard(row.endpoint_dualstack_hostname, codeDualstackHostname);
-
-    const tdDualstackExtra = trDualstack.appendChild(document.createElement('td'));
-
-    if (row.endpoint_dualstack_has_ipv6 && row.endpoint_dualstack_has_ipv4) {
-        tdDualstackExtra.textContent = 'IPv4, IPv6';
-        codeDualstackHostname.classList.add('endpoint-ipv6-dualstack');
-    } else if (row.endpoint_dualstack_has_ipv6) {
-        tdDualstackExtra.textContent = 'IPv6 ONLY';
-        codeDualstackHostname.classList.add('endpoint-ipv6-dualstack');
-    } else if (row.endpoint_dualstack_has_ipv4) {
-        tdDualstackExtra.textContent = 'IPv4 ONLY';
-        codeDualstackHostname.classList.add('endpoint-ipv4');
-    } else {
-        tdDualstackExtra.textContent = '-';
-        codeDualstackHostname.classList.add('endpoint-nx');
-    }
-
-    return tooltipDiv;
 }
 
 function populateRegionDropdown() {
@@ -472,6 +607,7 @@ function handleRegionChange() {
 function filterServices(input) {
     const val = input.value.toLowerCase();
     const tbody = document.getElementById('matrix-table-body');
+    hideSharedTooltip();
 
     for (const row of tbody.rows) {
         const matches = row.cells[0].textContent.toLowerCase().includes(val);
@@ -495,9 +631,11 @@ document.addEventListener('click', function(event) {
 });
 
 document.addEventListener('keydown', function(event) {
-    if (event.key !== 'Escape' || event.target.id !== 'region-search') {
-        return;
-    }
+    if (event.key !== 'Escape') return;
+
+    hideSharedTooltip();
+
+    if (event.target.id !== 'region-search') return;
 
     event.target.value = '';
     document.getElementById('region-dropdown').classList.add('hidden');
@@ -508,6 +646,7 @@ document.addEventListener('keydown', function(event) {
 
 initSqliteBlood().then((ok) => {
     if (!ok) return;
+    initMatrixTooltipDelegation();
     loadEndpointsTable();
     populateRegionDropdown();
 }).catch((err) => {

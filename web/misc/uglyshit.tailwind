@@ -209,6 +209,18 @@ code {
     @apply border border-gray-300 dark:border-gray-600 bg-gray-100 dark:bg-gray-700 rounded shadow-lg p-1 mt-8 w-auto max-w-[1000px];
 }
 
+/* Single shared matrix tooltip (populated on demand; not nested under every cell). */
+#matrix-shared-tooltip {
+    position: fixed;
+    z-index: 50;
+    margin-top: 0;
+    pointer-events: auto;
+}
+
+#matrix-shared-tooltip.tooltip-visible {
+    visibility: visible;
+}
+
 h1 {
   @apply text-2xl font-bold mb-4 text-gray-800 dark:text-gray-100;
 }
