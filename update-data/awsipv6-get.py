@@ -100,7 +100,6 @@ print(f"Writing output to {sqlite_path} ...")
 
 with sqlite3.connect(sqlite_path) as conn_sqlite:
     cur_sqlite = conn_sqlite.cursor()
-    # Must be set before any tables are created (or before VACUUM).
     cur_sqlite.execute("PRAGMA page_size = 32768")
     cur_sqlite.execute("""
         CREATE TABLE IF NOT EXISTS region (
@@ -177,7 +176,6 @@ with sqlite3.connect(sqlite_path) as conn_sqlite:
 
     conn_sqlite.commit()
 
-# VACUUM outside an open transaction so pages compact at 32 KiB.
 with sqlite3.connect(sqlite_path) as conn_vacuum:
     conn_vacuum.isolation_level = None
     conn_vacuum.execute("VACUUM")
