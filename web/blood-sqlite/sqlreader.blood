@@ -1,0 +1,904 @@
+/// Freestanding Blood wasm32-unknown-unknown SQLite 3 B-tree reader for unmodified endpoints.sqlite.
+/// Zero unsafe, zero host imports, zero capabilities.
+namespace sqlreader;
+
+const SQLITE_HEADER_SIZE: u64 = 100u64
+
+@inline
+priv fn read_u16_be(buf: [u8], off: u64) -> u64 {
+    (buf[off].to_u64() << 8u64) | buf[off + 1u64].to_u64()
+}
+
+@inline
+priv fn read_u32_be(buf: [u8], off: u64) -> u64 {
+    (buf[off].to_u64() << 24u64)
+        | (buf[off + 1u64].to_u64() << 16u64)
+        | (buf[off + 2u64].to_u64() << 8u64)
+        | buf[off + 3u64].to_u64()
+}
+
+struct VarintRes {
+    val: u64,
+    next: u64,
+}
+
+@inline
+priv fn read_varint(buf: [u8], off: u64, limit: u64) -> VarintRes {
+    let val: u64 = 0u64
+    let i: u64 = 0u64
+    let pos: u64 = off
+    while i < 8u64 && pos < limit {
+        let b: u64 = buf[pos].to_u64()
+        pos += 1u64
+        val = (val << 7u64) | (b & 127u64)
+        if (b & 128u64) == 0u64 {
+            return VarintRes { val: val, next: pos }
+        }
+        i += 1u64
+    }
+    if pos < limit {
+        let b: u64 = buf[pos].to_u64()
+        pos += 1u64
+        val = (val << 8u64) | b
+    }
+    VarintRes { val: val, next: pos }
+}
+
+@inline
+priv fn serial_type_len(st: u64) -> u64 {
+    if st == 0u64 || st == 8u64 || st == 9u64 {
+        0u64
+    } else if st <= 4u64 {
+        st
+    } else if st == 5u64 {
+        6u64
+    } else if st == 6u64 || st == 7u64 {
+        8u64
+    } else if st >= 12u64 {
+        (st - 12u64) >> 1u64
+    } else {
+        0u64
+    }
+}
+
+priv fn read_be_int(buf: [u8], off: u64, st: u64) -> i64 {
+    if st == 8u64 { return 0i64 }
+    if st == 9u64 { return 1i64 }
+    if st == 0u64 { return 0i64 }
+    let n: u64 = serial_type_len(st)
+    if n == 0u64 || off + n > buf.len { return 0i64 }
+    let v: u64 = 0u64
+    let i: u64 = 0u64
+    while i < n {
+        v = (v << 8u64) | buf[off + i].to_u64()
+        i += 1u64
+    }
+    v.to_i64()
+}
+
+priv fn bytes_eq(a: [u8], a_off: u64, a_len: u64, b: [u8], b_off: u64, b_len: u64) -> bool {
+    if a_len != b_len { return false }
+    let i: u64 = 0u64
+    while i < a_len {
+        if a[a_off + i] != b[b_off + i] { return false }
+        i += 1u64
+    }
+    true
+}
+
+/// Returns -1 if a < b, 0 if a == b, 1 if a > b (lexicographical unsigned byte order).
+priv fn bytes_cmp(a: [u8], a_off: u64, a_len: u64, b: [u8], b_off: u64, b_len: u64) -> i32 {
+    let min_len: u64 = if a_len < b_len { a_len } else { b_len }
+    let i: u64 = 0u64
+    while i < min_len {
+        let ba: u8 = a[a_off + i]
+        let bb: u8 = b[b_off + i]
+        if ba < bb { return -1i32 }
+        if ba > bb { return 1i32 }
+        i += 1u64
+    }
+    if a_len < b_len { -1i32 } else if a_len > b_len { 1i32 } else { 0i32 }
+}
+
+@inline
+priv fn copy_bytes(src: [u8], src_off: u64, len: u64, mut dst: [u8], dst_off: u64) -> u64 {
+    let i: u64 = 0u64
+    while i < len {
+        dst[dst_off + i] = src[src_off + i]
+        i += 1u64
+    }
+    dst_off + len
+}
+
+struct DbMeta {
+    valid: bool,
+    page_size: u64,
+    usable_size: u64,
+    page_count: u64,
+    region_root: u64,
+    endpoint_root: u64,
+}
+
+priv fn parse_header(db: [u8]) -> DbMeta {
+    let bad = DbMeta {
+        valid: false,
+        page_size: 0u64,
+        usable_size: 0u64,
+        page_count: 0u64,
+        region_root: 0u64,
+        endpoint_root: 0u64,
+    }
+    if db.len < SQLITE_HEADER_SIZE { return bad }
+    // "SQLite format 3\0"
+    if db[0u64] != 83u8 || db[1u64] != 81u8 || db[2u64] != 76u8 || db[3u64] != 105u8
+        || db[4u64] != 116u8 || db[5u64] != 101u8 || db[6u64] != 32u8 || db[7u64] != 102u8
+        || db[8u64] != 111u8 || db[9u64] != 114u8 || db[10u64] != 109u8 || db[11u64] != 97u8
+        || db[12u64] != 116u8 || db[13u64] != 32u8 || db[14u64] != 51u8 || db[15u64] != 0u8
+    {
+        return bad
+    }
+    let raw_ps: u64 = read_u16_be(db, 16u64)
+    let page_size: u64 = if raw_ps == 1u64 { 65536u64 } else { raw_ps }
+    if page_size < 512u64 || page_size > 65536u64 { return bad }
+    if (page_size & (page_size - 1u64)) != 0u64 { return bad }
+    let reserved: u64 = db[20u64].to_u64()
+    if reserved >= page_size { return bad }
+    let usable: u64 = page_size - reserved
+    // Reject truncated/extended files: length must be a whole number of pages ...
+    if db.len < page_size || db.len % page_size != 0u64 { return bad }
+    let pc: u64 = db.len / page_size
+    if pc == 0u64 { return bad }
+    // ... and must match the in-header database size (bytes 28-31) when present.
+    let header_pages: u64 = read_u32_be(db, 28u64)
+    if header_pages > 0u64 && header_pages != pc { return bad }
+    DbMeta {
+        valid: true,
+        page_size: page_size,
+        usable_size: usable,
+        page_count: pc,
+        region_root: 0u64,
+        endpoint_root: 0u64,
+    }
+}
+
+priv fn calc_local_payload(payload_size: u64, usable_size: u64, is_table_leaf: bool) -> u64 {
+    let x: u64 = if is_table_leaf {
+        usable_size - 35u64
+    } else {
+        ((usable_size - 12u64) * 64u64 / 255u64) - 23u64
+    }
+    if payload_size <= x { return payload_size }
+    let m: u64 = ((usable_size - 12u64) * 32u64 / 255u64) - 23u64
+    let k: u64 = m + ((payload_size - m) % (usable_size - 4u64))
+    if k <= x { k } else { m }
+}
+
+priv fn assemble_overflow(
+    db: [u8],
+    page_size: u64,
+    usable_size: u64,
+    page_count: u64,
+    local_off: u64,
+    local_len: u64,
+    total_len: u64,
+    mut scratch: [u8]
+) -> u64 {
+    if total_len > scratch.len { return 0u64 }
+    if local_off + local_len + 4u64 > db.len { return 0u64 }
+    let pos: u64 = copy_bytes(db, local_off, local_len, mut scratch, 0u64)
+    let next_pg: u64 = read_u32_be(db, local_off + local_len)
+    let max_chunk: u64 = usable_size - 4u64
+    while pos < total_len && next_pg >= 1u64 && next_pg <= page_count {
+        let pg_off: u64 = (next_pg - 1u64) * page_size
+        if pg_off + usable_size > db.len { return 0u64 }
+        let nxt: u64 = read_u32_be(db, pg_off)
+        let rem: u64 = total_len - pos
+        let chunk: u64 = if rem < max_chunk { rem } else { max_chunk }
+        pos = copy_bytes(db, pg_off + 4u64, chunk, mut scratch, pos)
+        next_pg = nxt
+    }
+    if pos == total_len { total_len } else { 0u64 }
+}
+
+/// Decoded field slice (offset and length inside the record buffer, plus serial type).
+struct FieldLoc {
+    st: u64,
+    off: u64,
+    len: u64,
+}
+
+/// Decode up to 9 columns of a SQLite record at rec_off..rec_off+rec_len.
+priv fn decode_record_fields(
+    buf: [u8],
+    rec_off: u64,
+    rec_len: u64,
+    max_cols: u64,
+    mut sts: [u64],
+    mut offs: [u64],
+    mut lens: [u64]
+) -> u64 {
+    let rec_end: u64 = rec_off + rec_len
+    if rec_end > buf.len { return 0u64 }
+    let hdr_v: VarintRes = read_varint(buf, rec_off, rec_end)
+    let hdr_size: u64 = hdr_v.val
+    let hdr_end: u64 = rec_off + hdr_size
+    if hdr_end > rec_end { return 0u64 }
+
+    let hpos: u64 = hdr_v.next
+    let bpos: u64 = hdr_end
+    let col: u64 = 0u64
+    while hpos < hdr_end && col < max_cols {
+        let sv: VarintRes = read_varint(buf, hpos, hdr_end)
+        hpos = sv.next
+        let flen: u64 = serial_type_len(sv.val)
+        if bpos + flen > rec_end { return 0u64 }
+        sts[col] = sv.val
+        offs[col] = bpos
+        lens[col] = flen
+        bpos += flen
+        col += 1u64
+    }
+    col
+}
+
+priv fn check_schema_record(buf: [u8], rec_off: u64, rec_len: u64, mut roots: [u64]) {
+    let sts: [u64; 6] = [0u64; 6]
+    let offs: [u64; 6] = [0u64; 6]
+    let lens: [u64; 6] = [0u64; 6]
+    let ncols: u64 = decode_record_fields(buf, rec_off, rec_len, 5u64, mut sts, mut offs, mut lens)
+    if ncols < 4u64 { return }
+    // col 0 == "table"
+    let t_tbl: [u8; 5] = [116u8, 97u8, 98u8, 108u8, 101u8]
+    if !bytes_eq(buf, offs[0u64], lens[0u64], t_tbl, 0u64, 5u64) { return }
+    // col 1 == "region" or "endpoint"
+    let n_reg: [u8; 6] = [114u8, 101u8, 103u8, 105u8, 111u8, 110u8]
+    let n_ep: [u8; 8] = [101u8, 110u8, 100u8, 112u8, 111u8, 105u8, 110u8, 116u8]
+    let rp: i64 = read_be_int(buf, offs[3u64], sts[3u64])
+    if rp <= 0i64 { return }
+    if bytes_eq(buf, offs[1u64], lens[1u64], n_reg, 0u64, 6u64) {
+        roots[0u64] = rp.to_u64()
+    } else if bytes_eq(buf, offs[1u64], lens[1u64], n_ep, 0u64, 8u64) {
+        roots[1u64] = rp.to_u64()
+    }
+}
+
+priv fn scan_schema_page(db: [u8], meta: DbMeta, pg: u64, mut roots: [u64], mut scratch: [u8]) {
+    if roots[2u64] != 0u64 { return }
+    if pg < 1u64 || pg > meta.page_count { roots[2u64] = 1u64
+        return }
+    let pg_off: u64 = (pg - 1u64) * meta.page_size
+    let hdr_off: u64 = if pg == 1u64 { pg_off + SQLITE_HEADER_SIZE } else { pg_off }
+    if hdr_off + 8u64 > db.len { roots[2u64] = 1u64
+        return }
+    let ptype: u8 = db[hdr_off]
+    let num_cells: u64 = read_u16_be(db, hdr_off + 3u64)
+
+    if ptype == 5u8 {
+        // Table interior
+        let right_pg: u64 = read_u32_be(db, hdr_off + 8u64)
+        let ptr_base: u64 = hdr_off + 12u64
+        let i: u64 = 0u64
+        while i < num_cells {
+            let cell_off: u64 = pg_off + read_u16_be(db, ptr_base + i * 2u64)
+            let left_pg: u64 = read_u32_be(db, cell_off)
+            scan_schema_page(db, meta, left_pg, mut roots, mut scratch)
+            i += 1u64
+        }
+        scan_schema_page(db, meta, right_pg, mut roots, mut scratch)
+    } else if ptype == 13u8 {
+        // Table leaf
+        let ptr_base: u64 = hdr_off + 8u64
+        let pg_end: u64 = pg_off + meta.page_size
+        let i: u64 = 0u64
+        while i < num_cells {
+            let cell_off: u64 = pg_off + read_u16_be(db, ptr_base + i * 2u64)
+            let p_v: VarintRes = read_varint(db, cell_off, pg_end)
+            let r_v: VarintRes = read_varint(db, p_v.next, pg_end)
+            let payload_len: u64 = p_v.val
+            let local_len: u64 = calc_local_payload(payload_len, meta.usable_size, true)
+            if payload_len == local_len {
+                check_schema_record(db, r_v.next, payload_len, mut roots)
+            } else {
+                let n: u64 = assemble_overflow(
+                    db, meta.page_size, meta.usable_size, meta.page_count,
+                    r_v.next, local_len, payload_len, mut scratch
+                )
+                if n == payload_len {
+                    check_schema_record(scratch, 0u64, payload_len, mut roots)
+                } else { roots[2u64] = 1u64 }
+            }
+            i += 1u64
+        }
+    } else { // Unexpected/corrupt page type
+        roots[2u64] = 1u64
+    }
+}
+
+priv fn load_meta(db: [u8]) -> DbMeta {
+    let meta = parse_header(db)
+    if !meta.valid { return meta }
+    let roots: [u64; 3] = [0u64, 0u64, 0u64]
+    let scratch: [u8; 4096] = [0u8; 4096]
+    scan_schema_page(db, meta, 1u64, mut roots, mut scratch)
+    if roots[2u64] != 0u64 || roots[0u64] == 0u64 || roots[1u64] == 0u64 {
+        return DbMeta {
+            valid: false,
+            page_size: meta.page_size,
+            usable_size: meta.usable_size,
+            page_count: meta.page_count,
+            region_root: 0u64,
+            endpoint_root: 0u64,
+        }
+    }
+    DbMeta {
+        valid: true,
+        page_size: meta.page_size,
+        usable_size: meta.usable_size,
+        page_count: meta.page_count,
+        region_root: roots[0u64],
+        endpoint_root: roots[1u64],
+    }
+}
+
+// ============================================================
+// Region reader: emits [nl, name, pl, partition, dl, desc]
+// ============================================================
+
+priv fn emit_region_record(buf: [u8], rec_off: u64, rec_len: u64, mut out: [u8], mut out_pos: [u64]) {
+    let sts: [u64; 4] = [0u64; 4]
+    let offs: [u64; 4] = [0u64; 4]
+    let lens: [u64; 4] = [0u64; 4]
+    let ncols: u64 = decode_record_fields(buf, rec_off, rec_len, 3u64, mut sts, mut offs, mut lens)
+    if out_pos[1u64] != 0u64 { return }
+    if ncols < 3u64 { out_pos[1u64] = 1u64
+        return }
+    let pos: u64 = out_pos[0u64]
+    let c: u64 = 0u64
+    while c < 3u64 {
+        let flen: u64 = lens[c]
+        if flen > 255u64 || pos + 1u64 + flen > out.len {
+            out_pos[1u64] = 1u64
+            return
+        }
+        out[pos] = flen.to_u8()
+        pos = copy_bytes(buf, offs[c], flen, mut out, pos + 1u64)
+        c += 1u64
+    }
+    out_pos[0u64] = pos
+}
+
+priv fn walk_region_page(db: [u8], meta: DbMeta, pg: u64, mut out: [u8], mut out_pos: [u64], mut scratch: [u8]) {
+    if out_pos[1u64] != 0u64 { return }
+    if pg < 1u64 || pg > meta.page_count { out_pos[1u64] = 1u64
+        return }
+    let pg_off: u64 = (pg - 1u64) * meta.page_size
+    let hdr_off: u64 = if pg == 1u64 { pg_off + SQLITE_HEADER_SIZE } else { pg_off }
+    let ptype: u8 = db[hdr_off]
+    let num_cells: u64 = read_u16_be(db, hdr_off + 3u64)
+    let pg_end: u64 = pg_off + meta.page_size
+
+    if ptype == 2u8 {
+        // Index interior (WITHOUT ROWID): in-order = left[i], cell[i], ..., rightmost
+        let right_pg: u64 = read_u32_be(db, hdr_off + 8u64)
+        let ptr_base: u64 = hdr_off + 12u64
+        let i: u64 = 0u64
+        while i < num_cells {
+            let cell_off: u64 = pg_off + read_u16_be(db, ptr_base + i * 2u64)
+            let left_pg: u64 = read_u32_be(db, cell_off)
+            walk_region_page(db, meta, left_pg, mut out, mut out_pos, mut scratch)
+            let p_v: VarintRes = read_varint(db, cell_off + 4u64, pg_end)
+            let payload_len: u64 = p_v.val
+            let local_len: u64 = calc_local_payload(payload_len, meta.usable_size, false)
+            if payload_len == local_len {
+                emit_region_record(db, p_v.next, payload_len, mut out, mut out_pos)
+            } else {
+                let n: u64 = assemble_overflow(
+                    db, meta.page_size, meta.usable_size, meta.page_count,
+                    p_v.next, local_len, payload_len, mut scratch
+                )
+                if n == payload_len {
+                    emit_region_record(scratch, 0u64, payload_len, mut out, mut out_pos)
+                } else { out_pos[1u64] = 1u64 }
+            }
+            i += 1u64
+        }
+        walk_region_page(db, meta, right_pg, mut out, mut out_pos, mut scratch)
+    } else if ptype == 10u8 {
+        // Index leaf (WITHOUT ROWID)
+        let ptr_base: u64 = hdr_off + 8u64
+        let i: u64 = 0u64
+        while i < num_cells {
+            let cell_off: u64 = pg_off + read_u16_be(db, ptr_base + i * 2u64)
+            let p_v: VarintRes = read_varint(db, cell_off, pg_end)
+            let payload_len: u64 = p_v.val
+            let local_len: u64 = calc_local_payload(payload_len, meta.usable_size, false)
+            if payload_len == local_len {
+                emit_region_record(db, p_v.next, payload_len, mut out, mut out_pos)
+            } else {
+                let n: u64 = assemble_overflow(
+                    db, meta.page_size, meta.usable_size, meta.page_count,
+                    p_v.next, local_len, payload_len, mut scratch
+                )
+                if n == payload_len {
+                    emit_region_record(scratch, 0u64, payload_len, mut out, mut out_pos)
+                } else { out_pos[1u64] = 1u64 }
+            }
+            i += 1u64
+        }
+    } else if ptype == 5u8 {
+        let right_pg: u64 = read_u32_be(db, hdr_off + 8u64)
+        let ptr_base: u64 = hdr_off + 12u64
+        let i: u64 = 0u64
+        while i < num_cells {
+            let cell_off: u64 = pg_off + read_u16_be(db, ptr_base + i * 2u64)
+            let left_pg: u64 = read_u32_be(db, cell_off)
+            walk_region_page(db, meta, left_pg, mut out, mut out_pos, mut scratch)
+            i += 1u64
+        }
+        walk_region_page(db, meta, right_pg, mut out, mut out_pos, mut scratch)
+    } else if ptype == 13u8 {
+        let ptr_base: u64 = hdr_off + 8u64
+        let i: u64 = 0u64
+        while i < num_cells {
+            let cell_off: u64 = pg_off + read_u16_be(db, ptr_base + i * 2u64)
+            let p_v: VarintRes = read_varint(db, cell_off, pg_end)
+            let r_v: VarintRes = read_varint(db, p_v.next, pg_end)
+            let payload_len: u64 = p_v.val
+            let local_len: u64 = calc_local_payload(payload_len, meta.usable_size, true)
+            if payload_len == local_len {
+                emit_region_record(db, r_v.next, payload_len, mut out, mut out_pos)
+            } else {
+                let n: u64 = assemble_overflow(
+                    db, meta.page_size, meta.usable_size, meta.page_count,
+                    r_v.next, local_len, payload_len, mut scratch
+                )
+                if n == payload_len {
+                    emit_region_record(scratch, 0u64, payload_len, mut out, mut out_pos)
+                } else { out_pos[1u64] = 1u64 }
+            }
+            i += 1u64
+        }
+    } else { // Unexpected/corrupt page type
+        out_pos[1u64] = 1u64
+    }
+}
+
+// ============================================================
+// Distinct service reader: emits [len, service_name...]
+// ============================================================
+
+priv fn emit_service_if_new(
+    buf: [u8],
+    rec_off: u64,
+    rec_len: u64,
+    mut prev_svc: [u8],
+    mut state: [u64], // [0]=out_pos, [1]=prev_len, [2]=have_prev
+    mut out: [u8]
+) {
+    let sts: [u64; 2] = [0u64; 2]
+    let offs: [u64; 2] = [0u64; 2]
+    let lens: [u64; 2] = [0u64; 2]
+    let ncols: u64 = decode_record_fields(buf, rec_off, rec_len, 1u64, mut sts, mut offs, mut lens)
+    if state[3u64] != 0u64 { return }
+    if ncols < 1u64 { state[3u64] = 1u64
+        return }
+    let slen: u64 = lens[0u64]
+    let soff: u64 = offs[0u64]
+    if state[2u64] != 0u64 && bytes_eq(buf, soff, slen, prev_svc, 0u64, state[1u64]) {
+        return
+    }
+    if slen > 255u64 { state[3u64] = 1u64
+        return }
+    let pos: u64 = state[0u64]
+    if pos + 1u64 + slen > out.len {
+        state[3u64] = 1u64
+        return
+    }
+    out[pos] = slen.to_u8()
+    state[0u64] = copy_bytes(buf, soff, slen, mut out, pos + 1u64)
+    let _ = copy_bytes(buf, soff, slen, mut prev_svc, 0u64)
+    state[1u64] = slen
+    state[2u64] = 1u64
+}
+
+priv fn walk_services_page(
+    db: [u8],
+    meta: DbMeta,
+    pg: u64,
+    mut prev_svc: [u8],
+    mut state: [u64],
+    mut out: [u8],
+    mut scratch: [u8]
+) {
+    if state[3u64] != 0u64 { return }
+    if pg < 1u64 || pg > meta.page_count { state[3u64] = 1u64
+        return }
+    let pg_off: u64 = (pg - 1u64) * meta.page_size
+    let hdr_off: u64 = if pg == 1u64 { pg_off + SQLITE_HEADER_SIZE } else { pg_off }
+    let ptype: u8 = db[hdr_off]
+    let num_cells: u64 = read_u16_be(db, hdr_off + 3u64)
+    let pg_end: u64 = pg_off + meta.page_size
+
+    if ptype == 2u8 {
+        let right_pg: u64 = read_u32_be(db, hdr_off + 8u64)
+        let ptr_base: u64 = hdr_off + 12u64
+        let i: u64 = 0u64
+        while i < num_cells {
+            let cell_off: u64 = pg_off + read_u16_be(db, ptr_base + i * 2u64)
+            let left_pg: u64 = read_u32_be(db, cell_off)
+            walk_services_page(db, meta, left_pg, mut prev_svc, mut state, mut out, mut scratch)
+            let p_v: VarintRes = read_varint(db, cell_off + 4u64, pg_end)
+            let payload_len: u64 = p_v.val
+            let local_len: u64 = calc_local_payload(payload_len, meta.usable_size, false)
+            if payload_len == local_len {
+                emit_service_if_new(db, p_v.next, payload_len, mut prev_svc, mut state, mut out)
+            } else {
+                let n: u64 = assemble_overflow(
+                    db, meta.page_size, meta.usable_size, meta.page_count,
+                    p_v.next, local_len, payload_len, mut scratch
+                )
+                if n == payload_len {
+                    emit_service_if_new(scratch, 0u64, payload_len, mut prev_svc, mut state, mut out)
+                } else { state[3u64] = 1u64 }
+            }
+            i += 1u64
+        }
+        walk_services_page(db, meta, right_pg, mut prev_svc, mut state, mut out, mut scratch)
+    } else if ptype == 10u8 {
+        let ptr_base: u64 = hdr_off + 8u64
+        let i: u64 = 0u64
+        while i < num_cells {
+            let cell_off: u64 = pg_off + read_u16_be(db, ptr_base + i * 2u64)
+            let p_v: VarintRes = read_varint(db, cell_off, pg_end)
+            let payload_len: u64 = p_v.val
+            let local_len: u64 = calc_local_payload(payload_len, meta.usable_size, false)
+            if payload_len == local_len {
+                emit_service_if_new(db, p_v.next, payload_len, mut prev_svc, mut state, mut out)
+            } else {
+                let n: u64 = assemble_overflow(
+                    db, meta.page_size, meta.usable_size, meta.page_count,
+                    p_v.next, local_len, payload_len, mut scratch
+                )
+                if n == payload_len {
+                    emit_service_if_new(scratch, 0u64, payload_len, mut prev_svc, mut state, mut out)
+                } else { state[3u64] = 1u64 }
+            }
+            i += 1u64
+        }
+    } else { // Unexpected/corrupt page type
+        state[3u64] = 1u64
+    }
+}
+
+// ============================================================
+// Matrix query: single in-order scan of endpoint B-tree
+// ============================================================
+
+priv fn emit_empty_cells(count: u64, mut out: [u8], mut qstate: [u64]) {
+    let pos: u64 = qstate[0u64]
+    let need: u64 = count * 3u64
+    if pos + need > out.len {
+        qstate[3u64] = 1u64 // error flag
+        return
+    }
+    let i: u64 = 0u64
+    while i < need {
+        out[pos + i] = 0u8
+        i += 1u64
+    }
+    qstate[0u64] = pos + need
+}
+
+priv fn process_endpoint_record(
+    buf: [u8],
+    rec_off: u64,
+    rec_len: u64,
+    selected_regions: [u8],
+    sel_offs: [u64],
+    sel_lens: [u64],
+    sel_count: u64,
+    mut cur_svc: [u8],
+    mut qstate: [u64], // [0]=out_pos, [1]=cur_svc_len, [2]=have_svc, [3]=err, [4]=sel_idx
+    mut out: [u8]
+) {
+    if qstate[3u64] != 0u64 { return }
+    // Decode just cols 0 & 1 first to check service group and region match!
+    let rec_end: u64 = rec_off + rec_len
+    if rec_end > buf.len { qstate[3u64] = 1u64
+        return }
+    let hdr_v: VarintRes = read_varint(buf, rec_off, rec_end)
+    let hdr_end: u64 = rec_off + hdr_v.val
+    if hdr_end > rec_end { qstate[3u64] = 1u64
+        return }
+
+    let s0: VarintRes = read_varint(buf, hdr_v.next, hdr_end)
+    let s1: VarintRes = read_varint(buf, s0.next, hdr_end)
+    let svc_len: u64 = serial_type_len(s0.val)
+    let reg_len: u64 = serial_type_len(s1.val)
+    let svc_off: u64 = hdr_end
+    let reg_off: u64 = hdr_end + svc_len
+    if reg_off + reg_len > rec_end { qstate[3u64] = 1u64
+        return }
+
+    // Check if service changed
+    if qstate[2u64] == 0u64 || !bytes_eq(buf, svc_off, svc_len, cur_svc, 0u64, qstate[1u64]) {
+        if qstate[2u64] != 0u64 && qstate[4u64] < sel_count {
+            emit_empty_cells(sel_count - qstate[4u64], mut out, mut qstate)
+            if qstate[3u64] != 0u64 { return }
+        }
+        if svc_len > 255u64 {
+            qstate[3u64] = 1u64
+            return
+        }
+        if svc_len <= 255u64 {
+            let _ = copy_bytes(buf, svc_off, svc_len, mut cur_svc, 0u64)
+            qstate[1u64] = svc_len
+            qstate[2u64] = 1u64
+        }
+        qstate[4u64] = 0u64
+    }
+
+    // Advance sel_idx past any selected regions < row.region_name
+    let sel_idx: u64 = qstate[4u64]
+    while sel_idx < sel_count {
+        let cmp: i32 = bytes_cmp(
+            selected_regions, sel_offs[sel_idx], sel_lens[sel_idx],
+            buf, reg_off, reg_len
+        )
+        if cmp < 0i32 {
+            emit_empty_cells(1u64, mut out, mut qstate)
+            if qstate[3u64] != 0u64 { return }
+            sel_idx += 1u64
+        } else if cmp == 0i32 {
+            // Matched! Now decode remaining cols 2..8
+            let s2: VarintRes = read_varint(buf, s1.next, hdr_end)
+            let s3: VarintRes = read_varint(buf, s2.next, hdr_end)
+            let s4: VarintRes = read_varint(buf, s3.next, hdr_end)
+            let s5: VarintRes = read_varint(buf, s4.next, hdr_end)
+            let s6: VarintRes = read_varint(buf, s5.next, hdr_end)
+            let s7: VarintRes = read_varint(buf, s6.next, hdr_end)
+            let s8: VarintRes = read_varint(buf, s7.next, hdr_end)
+
+            let l2: u64 = serial_type_len(s2.val)
+            let l3: u64 = serial_type_len(s3.val)
+            let l4: u64 = serial_type_len(s4.val)
+            let l5: u64 = serial_type_len(s5.val)
+            let l6: u64 = serial_type_len(s6.val)
+            let l7: u64 = serial_type_len(s7.val)
+            let l8: u64 = serial_type_len(s8.val)
+
+            let o3: u64 = reg_off + reg_len + l2
+            let o4: u64 = o3 + l3
+            let o5: u64 = o4 + l4
+            let o6: u64 = o5 + l5
+            let o7: u64 = o6 + l6
+            let o8: u64 = o7 + l7
+            if o8 + l8 > rec_end {
+                qstate[3u64] = 1u64
+                return
+            }
+
+            let def_v4: i64 = read_be_int(buf, o4, s4.val)
+            let def_v6: i64 = read_be_int(buf, o5, s5.val)
+            let ds_v4: i64 = read_be_int(buf, o7, s7.val)
+            let ds_v6: i64 = read_be_int(buf, o8, s8.val)
+
+            let flags: u8 = (if def_v6 != 0i64 { 1u8 } else { 0u8 })
+                | (if def_v4 != 0i64 { 2u8 } else { 0u8 })
+                | (if ds_v6 != 0i64 { 4u8 } else { 0u8 })
+                | (if ds_v4 != 0i64 { 8u8 } else { 0u8 })
+
+            let status: u8 = if (flags & 1u8) != 0u8 {
+                3u8
+            } else if (flags & 4u8) != 0u8 {
+                2u8
+            } else if (flags & 10u8) != 0u8 {
+                1u8
+            } else {
+                0u8
+            }
+
+            let def_len: u64 = if s3.val == 0u64 { 0u64 } else { l3 }
+            let ds_len: u64 = if s6.val == 0u64 { 0u64 } else { l6 }
+            if def_len > 255u64 || ds_len > 255u64 {
+                qstate[3u64] = 1u64
+                return
+            }
+            let pos: u64 = qstate[0u64]
+            if pos + 3u64 + def_len + ds_len > out.len {
+                qstate[3u64] = 1u64
+                return
+            }
+            out[pos] = (status << 4u8) | flags
+            out[pos + 1u64] = def_len.to_u8()
+            let p1: u64 = copy_bytes(buf, o3, def_len, mut out, pos + 2u64)
+            out[p1] = ds_len.to_u8()
+            qstate[0u64] = copy_bytes(buf, o6, ds_len, mut out, p1 + 1u64)
+
+            sel_idx += 1u64
+            qstate[4u64] = sel_idx
+            return
+        } else {
+            // selected_regions[sel_idx] > row.region_name -> row is not selected
+            qstate[4u64] = sel_idx
+            return
+        }
+    }
+    qstate[4u64] = sel_idx
+}
+
+priv fn walk_matrix_page(
+    db: [u8],
+    meta: DbMeta,
+    pg: u64,
+    selected_regions: [u8],
+    sel_offs: [u64],
+    sel_lens: [u64],
+    sel_count: u64,
+    mut cur_svc: [u8],
+    mut qstate: [u64],
+    mut out: [u8],
+    mut scratch: [u8]
+) {
+    if qstate[3u64] != 0u64 { return }
+    if pg < 1u64 || pg > meta.page_count { qstate[3u64] = 1u64
+        return }
+    let pg_off: u64 = (pg - 1u64) * meta.page_size
+    let hdr_off: u64 = if pg == 1u64 { pg_off + SQLITE_HEADER_SIZE } else { pg_off }
+    let ptype: u8 = db[hdr_off]
+    let num_cells: u64 = read_u16_be(db, hdr_off + 3u64)
+    let pg_end: u64 = pg_off + meta.page_size
+
+    if ptype == 2u8 {
+        let right_pg: u64 = read_u32_be(db, hdr_off + 8u64)
+        let ptr_base: u64 = hdr_off + 12u64
+        let i: u64 = 0u64
+        while i < num_cells {
+            let cell_off: u64 = pg_off + read_u16_be(db, ptr_base + i * 2u64)
+            let left_pg: u64 = read_u32_be(db, cell_off)
+            walk_matrix_page(
+                db, meta, left_pg, selected_regions, sel_offs, sel_lens, sel_count,
+                mut cur_svc, mut qstate, mut out, mut scratch
+            )
+            if qstate[3u64] != 0u64 { return }
+            let p_v: VarintRes = read_varint(db, cell_off + 4u64, pg_end)
+            let payload_len: u64 = p_v.val
+            let local_len: u64 = calc_local_payload(payload_len, meta.usable_size, false)
+            if payload_len == local_len {
+                process_endpoint_record(
+                    db, p_v.next, payload_len, selected_regions, sel_offs, sel_lens, sel_count,
+                    mut cur_svc, mut qstate, mut out
+                )
+            } else {
+                let n: u64 = assemble_overflow(
+                    db, meta.page_size, meta.usable_size, meta.page_count,
+                    p_v.next, local_len, payload_len, mut scratch
+                )
+                if n == payload_len {
+                    process_endpoint_record(
+                        scratch, 0u64, payload_len, selected_regions, sel_offs, sel_lens, sel_count,
+                        mut cur_svc, mut qstate, mut out
+                    )
+                } else { qstate[3u64] = 1u64 }
+            }
+            i += 1u64
+        }
+        walk_matrix_page(
+            db, meta, right_pg, selected_regions, sel_offs, sel_lens, sel_count,
+            mut cur_svc, mut qstate, mut out, mut scratch
+        )
+    } else if ptype == 10u8 {
+        let ptr_base: u64 = hdr_off + 8u64
+        let i: u64 = 0u64
+        while i < num_cells {
+            let cell_off: u64 = pg_off + read_u16_be(db, ptr_base + i * 2u64)
+            let p_v: VarintRes = read_varint(db, cell_off, pg_end)
+            let payload_len: u64 = p_v.val
+            let local_len: u64 = calc_local_payload(payload_len, meta.usable_size, false)
+            if payload_len == local_len {
+                process_endpoint_record(
+                    db, p_v.next, payload_len, selected_regions, sel_offs, sel_lens, sel_count,
+                    mut cur_svc, mut qstate, mut out
+                )
+            } else {
+                let n: u64 = assemble_overflow(
+                    db, meta.page_size, meta.usable_size, meta.page_count,
+                    p_v.next, local_len, payload_len, mut scratch
+                )
+                if n == payload_len {
+                    process_endpoint_record(
+                        scratch, 0u64, payload_len, selected_regions, sel_offs, sel_lens, sel_count,
+                        mut cur_svc, mut qstate, mut out
+                    )
+                } else { qstate[3u64] = 1u64 }
+            }
+            if qstate[3u64] != 0u64 { return }
+            i += 1u64
+        }
+    } else { // Unexpected/corrupt page type
+        qstate[3u64] = 1u64
+    }
+}
+
+// ============================================================
+// Exported WASM API
+// ============================================================
+
+@export("sqlreader_validate")
+pub fn sqlreader_validate(db: [u8]) -> u32 {
+    let meta = load_meta(db)
+    if meta.valid { 1u32 } else { 0u32 }
+}
+
+@export("sqlreader_read_regions")
+pub fn sqlreader_read_regions(db: [u8], mut out: [u8]) -> u32 {
+    let meta = load_meta(db)
+    if !meta.valid { return 0u32 }
+    let out_pos: [u64; 2] = [0u64, 0u64]
+    let scratch: [u8; 4096] = [0u8; 4096]
+    walk_region_page(db, meta, meta.region_root, mut out, mut out_pos, mut scratch)
+    if out_pos[1u64] != 0u64 { return 0u32 }
+    out_pos[0u64].to_u32()
+}
+
+@export("sqlreader_read_services")
+pub fn sqlreader_read_services(db: [u8], mut out: [u8]) -> u32 {
+    let meta = load_meta(db)
+    if !meta.valid { return 0u32 }
+    let prev_svc: [u8; 256] = [0u8; 256]
+    let state: [u64; 4] = [0u64, 0u64, 0u64, 0u64]
+    let scratch: [u8; 4096] = [0u8; 4096]
+    walk_services_page(db, meta, meta.endpoint_root, mut prev_svc, mut state, mut out, mut scratch)
+    if state[3u64] != 0u64 { return 0u32 }
+    state[0u64].to_u32()
+}
+
+@export("sqlreader_query_matrix")
+pub fn sqlreader_query_matrix(db: [u8], selected_regions: [u8], mut out: [u8]) -> u32 {
+    let meta = load_meta(db)
+    if !meta.valid { return 0u32 }
+    if selected_regions.len == 0u64 { return 0u32 }
+
+    let sel_offs: [u64; 256] = [0u64; 256]
+    let sel_lens: [u64; 256] = [0u64; 256]
+    let sel_count: u64 = 0u64
+    let p: u64 = 0u64
+    while p < selected_regions.len {
+        if sel_count >= 256u64 { return 0u32 }
+        let slen: u64 = selected_regions[p].to_u64()
+        p += 1u64
+        if p + slen > selected_regions.len { return 0u32 }
+        sel_offs[sel_count] = p
+        sel_lens[sel_count] = slen
+        sel_count += 1u64
+        p += slen
+    }
+    if sel_count == 0u64 { return 0u32 }
+
+    let cur_svc: [u8; 256] = [0u8; 256]
+    let qstate: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64]
+    let scratch: [u8; 4096] = [0u8; 4096]
+    walk_matrix_page(
+        db, meta, meta.endpoint_root,
+        selected_regions, sel_offs, sel_lens, sel_count,
+        mut cur_svc, mut qstate, mut out, mut scratch
+    )
+    if qstate[3u64] == 0u64 && qstate[2u64] != 0u64 && qstate[4u64] < sel_count {
+        emit_empty_cells(sel_count - qstate[4u64], mut out, mut qstate)
+    }
+    if qstate[3u64] != 0u64 { return 0u32 }
+    qstate[0u64].to_u32()
+}
+
+@export("sqlreader_root")
+pub fn root(flag: u32) -> u32 {
+    if flag == 0x5351_4C33 {
+        let one: [u8; 1] = [0u8]
+        let out: [u8; 1] = [0u8]
+        let _ = sqlreader_validate(one)
+        let _ = sqlreader_read_regions(one, mut out)
+        let _ = sqlreader_read_services(one, mut out)
+        let _ = sqlreader_query_matrix(one, one, mut out)
+    }
+    0x5351_4C33
+}

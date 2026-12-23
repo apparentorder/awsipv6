@@ -14,10 +14,7 @@ cp node_modules/htmx.org/dist/htmx.min.js web/zola/static/assets/htmx.min.js
 # Copy SQLite with workaround for CloudFront compression
 cp web/zola/static/endpoints.sqlite web/zola/static/endpoints-matrix/assets/endpoints.sqlite--but.cloudfront.does.not.want.to.compress.binary.data.so.lets.just.call.it.xml
 
-# Copy sql.js
-rsync -a --delete node_modules/sql.js/dist/ web/zola/static/endpoints-matrix/assets/sql.js/
-
-# Copy static assets
+# Copy static assets (includes endpoints-matrix.js and blood_sqlite.wasm)
 rsync -a web/misc/static/ web/zola/static/
 
 # Gzip JSON and SQLite for smaller downloads

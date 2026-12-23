@@ -1,22 +1,114 @@
-async function initSqliteFile() {
-    if (this.endpointsSqliteDatabase) return; // already loaded
+const EPDB_STATUS_CLASS = ['endpoint-nx', 'endpoint-ipv4', 'endpoint-ipv6-dualstack', 'endpoint-ipv6'];
+const EPDB_STATUS_LABEL = ['-', 'IPv4', 'opt-in', 'IPv6'];
+
+const BLOOD_OUT_INITIAL = 1024 * 1024;
+const BLOOD_OUT_MAX = 16 * 1024 * 1024;
+
+// Calls a sqlreader export that writes into an output buffer. The reader returns 0 on any
+// error (buffer too small, malformed record, limit exceeded); grow the buffer and retry up to
+// BLOOD_OUT_MAX, then fail loudly. decode(mem, ptr, written) must return { result, end }.
+function bloodCallGrow(ex, initialCap, call, decode) {
+    let cap = Math.max(1024, initialCap);
+    for (;;) {
+        const ptr = ex.blood_alloc(cap, 1) >>> 0;
+        if (ptr === 0) throw new Error(`blood_sqlite: allocation of ${cap} bytes failed`);
+        try {
+            const written = call(ptr, cap) >>> 0;
+            if (written !== 0) {
+                if (written > cap) throw new Error(`blood_sqlite: wrote ${written} bytes into ${cap}-byte buffer`);
+                const { result, end } = decode(new Uint8Array(ex.memory.buffer), ptr, written);
+                if (end !== ptr + written) {
+                    throw new Error(`blood_sqlite: decoded ${end - ptr} bytes, reader wrote ${written}`);
+                }
+                return result;
+            }
+        } finally {
+            ex.blood_free(ptr, cap, 1);
+        }
+        if (cap >= BLOOD_OUT_MAX) throw new Error(`blood_sqlite: query failed even with ${cap}-byte buffer`);
+        cap = Math.min(cap * 2, BLOOD_OUT_MAX);
+    }
+}
+
+function showMatrixError(err) {
+    console.error(err);
+    document.getElementById('matrix-table-caption').textContent = `Error loading endpoint data: ${err.message}`;
+}
+
+// Returns true on success, false on failure (the error message stays in #matrix-table-caption).
+async function initSqliteBlood() {
+    if (this.sqlBlood) return true;
 
     document.getElementById('matrix-table-caption').textContent = 'Fetching EPDB ...';
 
-    const [fetchResponse, SQL] = await Promise.all([
+    const [dbResp, wasmResult] = await Promise.all([
         fetch('assets/endpoints.sqlite--but.cloudfront.does.not.want.to.compress.binary.data.so.lets.just.call.it.xml'),
-        initSqlJs({ locateFile: file => `assets/sql.js/${file}` }),
+        WebAssembly.instantiateStreaming
+            ? WebAssembly.instantiateStreaming(fetch('assets/blood_sqlite.wasm'), {}).catch(async () => {
+                  const r = await fetch('assets/blood_sqlite.wasm');
+                  return WebAssembly.instantiate(await r.arrayBuffer(), {});
+              })
+            : fetch('assets/blood_sqlite.wasm').then(r => r.arrayBuffer()).then(b => WebAssembly.instantiate(b, {})),
     ]);
 
-    if (!fetchResponse.ok) {
+    if (!dbResp.ok) {
         document.getElementById('matrix-table-caption').textContent = 'Could not load SQLite file.';
-        return;
+        return false;
     }
 
-    const dbFileContents = new Uint8Array(await fetchResponse.arrayBuffer());
-    this.endpointsSqliteDatabase = new SQL.Database(dbFileContents);
+    const dbBytes = new Uint8Array(await dbResp.arrayBuffer());
+    const ex = wasmResult.instance.exports;
+    const td = new TextDecoder('utf-8');
+    const te = new TextEncoder();
 
-    initRegions();
+    const dbPtr = ex.blood_alloc(dbBytes.length, 4) >>> 0;
+    new Uint8Array(ex.memory.buffer, dbPtr, dbBytes.length).set(dbBytes);
+
+    if (ex.sqlreader_validate(dbPtr, dbBytes.length) !== 1) {
+        document.getElementById('matrix-table-caption').textContent = 'Invalid SQLite file.';
+        return false;
+    }
+
+    // Read ordered service names once
+    let serviceNames;
+    try {
+        serviceNames = bloodCallGrow(
+            ex, 64 * 1024,
+            (ptr, cap) => ex.sqlreader_read_services(dbPtr, dbBytes.length, ptr, cap),
+            (mem, ptr, written) => {
+                const names = [];
+                let p = ptr;
+                const end = ptr + written;
+                while (p < end) {
+                    const len = mem[p++];
+                    names.push(td.decode(mem.subarray(p, p + len)));
+                    p += len;
+                }
+                return { result: names, end: p };
+            },
+        );
+    } catch (err) {
+        showMatrixError(err);
+        return false;
+    }
+
+    this.sqlBlood = {
+        ex,
+        td,
+        te,
+        dbPtr,
+        dbLen: dbBytes.length,
+        serviceNames,
+    };
+
+    try {
+        initRegions();
+    } catch (err) {
+        showMatrixError(err);
+        this.sqlBlood = undefined;
+        return false;
+    }
+    return true;
 }
 
 function copyToClipboard(text, element) {
@@ -53,8 +145,8 @@ function setSelectedRegions(regionList) {
         if (!Array.isArray(regionList)) {
             regionList = JSON.parse(regionList);
         }
-    } catch(_) {
-        regionList = undefined
+    } catch (_) {
+        regionList = undefined;
     }
 
     if (!regionList || !Array.isArray(regionList) || regionList.length === 0) {
@@ -70,62 +162,62 @@ function setSelectedRegions(regionList) {
         ];
     }
 
-    this.selectedRegions = [... new Set(regionList.filter((r) => r in this.allRegions))];
+    this.selectedRegions = [...new Set(regionList.filter((r) => r in this.allRegions))];
     window.localStorage.setItem('regionSelection', JSON.stringify(this.selectedRegions));
 }
 
 function initRegions() {
-    const res = this.endpointsSqliteDatabase.exec(`
-        SELECT region_name, partition_name, description
-        FROM region
-        ORDER BY region_name
-    `);
-
-    this.allRegions = {};
-    for (const row of res[0].values) {
-        const [regionName, partitionName, description] = row;
-        const geoMatch = description.match(/\((.*)\)\s*$/);
-        const shortDescription = geoMatch ? geoMatch[1] : description;
-        this.allRegions[regionName] = { regionName, partitionName, description, shortDescription };
-    }
+    const { ex, td, dbPtr, dbLen } = this.sqlBlood;
+    this.allRegions = bloodCallGrow(
+        ex, 64 * 1024,
+        (ptr, cap) => ex.sqlreader_read_regions(dbPtr, dbLen, ptr, cap),
+        (mem, ptr, written) => decodeRegions(mem, ptr, ptr + written, td),
+    );
 
     try {
         setSelectedRegions(JSON.parse(window.localStorage.getItem('regionSelection')));
-    } catch(_) {
+    } catch (_) {
         setSelectedRegions(undefined);
     }
+}
+
+function decodeRegions(mem, p, end, td) {
+    const allRegions = {};
+    while (p < end) {
+        const nl = mem[p++];
+        const regionName = td.decode(mem.subarray(p, p + nl));
+        p += nl;
+        const pl = mem[p++];
+        const partitionName = td.decode(mem.subarray(p, p + pl));
+        p += pl;
+        const dl = mem[p++];
+        const description = td.decode(mem.subarray(p, p + dl));
+        p += dl;
+
+        const geoMatch = description.match(/\((.*)\)\s*$/);
+        const shortDescription = geoMatch ? geoMatch[1] : description;
+        allRegions[regionName] = { regionName, partitionName, description, shortDescription };
+    }
+    return { result: allRegions, end: p };
 }
 
 function loadEndpointsTable() {
     document.getElementById('matrix-table-caption').textContent = 'Loading EPDB ...';
 
+    const { ex, td, te, dbPtr, dbLen, serviceNames } = this.sqlBlood;
     const regionNamesOrdered = this.selectedRegions.toSorted();
+    const selCount = regionNamesOrdered.length;
 
-    const serviceNamesOrdered = this.endpointsSqliteDatabase.exec(`
-        SELECT DISTINCT service_name
-        FROM endpoint
-        ORDER BY service_name
-    `)[0].values.map(r => r[0]);
-
-    const stmt = this.endpointsSqliteDatabase.prepare(`
-        SELECT
-            service_name,
-            region_name,
-            endpoint_default_hostname,
-            endpoint_default_has_ipv6,
-            endpoint_default_has_ipv4,
-            endpoint_dualstack_hostname,
-            endpoint_dualstack_has_ipv6,
-            endpoint_dualstack_has_ipv4
-        FROM endpoint e
-        WHERE e.service_name = ?
-        AND e.region_name = ?
-    `);
-
-    // -----
+    let cells;
+    try {
+        cells = queryMatrix(ex, td, te, dbPtr, dbLen, serviceNames.length, regionNamesOrdered);
+    } catch (err) {
+        showMatrixError(err);
+        return;
+    }
 
     const headTr = document.createElement('tr');
-    headTr.appendChild(document.createElement('th')).textContent = "Service";
+    headTr.appendChild(document.createElement('th')).textContent = 'Service';
 
     for (const regionName of regionNamesOrdered) {
         const region = this.allRegions[regionName];
@@ -135,58 +227,98 @@ function loadEndpointsTable() {
         const descrDiv = th.appendChild(document.createElement('div'));
         regionDiv.textContent = region.regionName;
         descrDiv.textContent = region.shortDescription;
-        descrDiv.classList.add("text-xs", "text-gray-500", "font-light");
+        descrDiv.classList.add('text-xs', 'text-gray-500', 'font-light');
     }
 
     const fragment = document.createDocumentFragment();
-    for (const serviceName of serviceNamesOrdered) {
-        const tr = fragment.appendChild(document.createElement('tr'));
+    let ci = 0;
 
+    for (let si = 0; si < serviceNames.length; si++) {
+        const serviceName = serviceNames[si];
+        const tr = fragment.appendChild(document.createElement('tr'));
         tr.appendChild(document.createElement('th')).textContent = serviceName;
 
-        for (const regionName of regionNamesOrdered) {
-            const row = stmt.getAsObject([serviceName, regionName]);
-            const td = tr.insertCell(-1);
+        for (let ri = 0; ri < selCount; ri++) {
+            const regionName = regionNamesOrdered[ri];
+            const [status, flags, defHost, dsHost] = cells[ci++];
+
+            const row = {
+                service_name: serviceName,
+                region_name: regionName,
+                endpoint_default_hostname: defHost,
+                endpoint_default_has_ipv6: (flags & 1) ? 1 : 0,
+                endpoint_default_has_ipv4: (flags & 2) ? 1 : 0,
+                endpoint_dualstack_hostname: dsHost,
+                endpoint_dualstack_has_ipv6: (flags & 4) ? 1 : 0,
+                endpoint_dualstack_has_ipv4: (flags & 8) ? 1 : 0,
+            };
+
+            const tdEl = tr.insertCell(-1);
 
             // Add click-to-copy handler
-            td.style.cursor = 'pointer';
-            td.title = 'Click to copy hostname(s)';
-            td.onclick = () => handleCellClick(row, td);
+            tdEl.style.cursor = 'pointer';
+            tdEl.title = 'Click to copy hostname(s)';
+            tdEl.onclick = () => handleCellClick(row, tdEl);
 
-            const endpointClassDiv = td.appendChild(document.createElement('div'));
+            const endpointClassDiv = tdEl.appendChild(document.createElement('div'));
             const endpointClassSpan = endpointClassDiv.appendChild(document.createElement('span'));
 
-            if (row.endpoint_default_has_ipv6) {
-                td.classList.add('endpoint-ipv6');
-                endpointClassSpan.textContent = 'IPv6';
-            } else if (row.endpoint_dualstack_has_ipv6) {
-                td.classList.add('endpoint-ipv6-dualstack');
-                endpointClassSpan.textContent = 'opt-in';
-            } else if (row.endpoint_default_has_ipv4 || row.endpoint_dualstack_has_ipv4) {
-                td.classList.add('endpoint-ipv4');
-                endpointClassSpan.textContent = 'IPv4';
-            } else {
-                td.classList.add('endpoint-nx');
-                endpointClassSpan.textContent = '-';
-            }
+            tdEl.classList.add(EPDB_STATUS_CLASS[status]);
+            endpointClassSpan.textContent = EPDB_STATUS_LABEL[status];
 
-            // Those tooltips blow up and slow down the DOM massively.
-            // Alternative: Have just one <div> for the tooltip, then position and fill it dynamically
-            // on mouseover -- but then the fighting with JS starts again, instead of having nice clean
-            // CSS for the tooltip.
-
-            td.classList.add('tooltip-container');
-            td.appendChild(createTooltipDivForRow(row));
+            tdEl.classList.add('tooltip-container');
+            tdEl.appendChild(createTooltipDivForRow(row));
         }
     }
-
-    stmt.free();
 
     document.getElementById('matrix-table-head').replaceChildren(headTr);
     document.getElementById('matrix-table-body').replaceChildren(fragment);
     document.getElementById('matrix-table-caption').textContent = 'AWS Service APIs Public Endpoints';
+}
 
-    return;
+// Encode the sorted selection, run one matrix query (grow-and-retry on the output buffer),
+// and decode exactly serviceCount * selected.length cells. Throws on any reader error.
+function queryMatrix(ex, td, te, dbPtr, dbLen, serviceCount, regionNamesOrdered) {
+    const selCount = regionNamesOrdered.length;
+    if (selCount === 0) return [];
+    const encoded = regionNamesOrdered.map((r) => te.encode(r));
+    const selLen = encoded.reduce((n, rb) => n + 1 + rb.length, 0);
+    const selPtr = ex.blood_alloc(selLen, 1) >>> 0;
+    if (selPtr === 0) throw new Error('blood_sqlite: selection allocation failed');
+    try {
+        const mem = new Uint8Array(ex.memory.buffer);
+        let off = selPtr;
+        for (const rb of encoded) {
+            if (rb.length > 255) throw new Error('blood_sqlite: region name too long');
+            mem[off++] = rb.length;
+            mem.set(rb, off);
+            off += rb.length;
+        }
+        const expectedCells = serviceCount * selCount;
+        return bloodCallGrow(
+            ex, Math.max(BLOOD_OUT_INITIAL, expectedCells * 96),
+            (ptr, cap) => ex.sqlreader_query_matrix(dbPtr, dbLen, selPtr, selLen, ptr, cap),
+            (m, ptr, written) => {
+                const end = ptr + written;
+                const out = new Array(expectedCells);
+                let p = ptr;
+                for (let i = 0; i < expectedCells; i++) {
+                    if (p + 3 > end) throw new Error('blood_sqlite: truncated matrix output');
+                    const fsByte = m[p++];
+                    const defLen = m[p++];
+                    const defHost = defLen === 0 ? null : td.decode(m.subarray(p, p + defLen));
+                    p += defLen;
+                    const dsLen = m[p++];
+                    const dsHost = dsLen === 0 ? null : td.decode(m.subarray(p, p + dsLen));
+                    p += dsLen;
+                    out[i] = [fsByte >> 4, fsByte & 0x0f, defHost, dsHost];
+                }
+                return { result: out, end: p };
+            },
+        );
+    } finally {
+        ex.blood_free(selPtr, selLen, 1);
+    }
 }
 
 function createTooltipDivForRow(row) {
@@ -197,17 +329,15 @@ function createTooltipDivForRow(row) {
 
     const caption = table.appendChild(document.createElement('caption'));
     caption.textContent = `${row.service_name} @ ${row.region_name}`;
-    caption.classList.add("matrix-tooltip-head");
+    caption.classList.add('matrix-tooltip-head');
 
     const tbody = table.appendChild(document.createElement('tbody'));
-    tbody.classList.add("matrix-tooltip-endpoints");
-
-    // -----
+    tbody.classList.add('matrix-tooltip-endpoints');
 
     const trDefault = tbody.appendChild(document.createElement('tr'));
 
     const tdDefault = trDefault.appendChild(document.createElement('td'));
-    tdDefault.textContent = "default";
+    tdDefault.textContent = 'default';
 
     const tdDefaultHostname = trDefault.appendChild(document.createElement('td'));
     const codeDefaultHostname = tdDefaultHostname.appendChild(document.createElement('code'));
@@ -219,25 +349,23 @@ function createTooltipDivForRow(row) {
     const tdDefaultExtra = trDefault.appendChild(document.createElement('td'));
 
     if (row.endpoint_default_has_ipv6 && row.endpoint_default_has_ipv4) {
-        tdDefaultExtra.textContent = "IPv4, IPv6"
-        codeDefaultHostname.classList.add("endpoint-ipv6");
+        tdDefaultExtra.textContent = 'IPv4, IPv6';
+        codeDefaultHostname.classList.add('endpoint-ipv6');
     } else if (row.endpoint_default_has_ipv6) {
-        tdDefaultExtra.textContent = "IPv6 ONLY"
-        codeDefaultHostname.classList.add("endpoint-ipv6");
+        tdDefaultExtra.textContent = 'IPv6 ONLY';
+        codeDefaultHostname.classList.add('endpoint-ipv6');
     } else if (row.endpoint_default_has_ipv4) {
-        tdDefaultExtra.textContent = "IPv4"
-        codeDefaultHostname.classList.add("endpoint-ipv4");
+        tdDefaultExtra.textContent = 'IPv4';
+        codeDefaultHostname.classList.add('endpoint-ipv4');
     } else {
-        tdDefaultExtra.textContent = "-"
-        codeDefaultHostname.classList.add("endpoint-nx");
+        tdDefaultExtra.textContent = '-';
+        codeDefaultHostname.classList.add('endpoint-nx');
     }
-
-    // -----
 
     const trDualstack = tbody.appendChild(document.createElement('tr'));
 
     const tdDualstack = trDualstack.appendChild(document.createElement('td'));
-    tdDualstack.textContent = "dualstack (opt-in)";
+    tdDualstack.textContent = 'dualstack (opt-in)';
 
     const tdDualstackHostname = trDualstack.appendChild(document.createElement('td'));
     const codeDualstackHostname = tdDualstackHostname.appendChild(document.createElement('code'));
@@ -249,17 +377,17 @@ function createTooltipDivForRow(row) {
     const tdDualstackExtra = trDualstack.appendChild(document.createElement('td'));
 
     if (row.endpoint_dualstack_has_ipv6 && row.endpoint_dualstack_has_ipv4) {
-        tdDualstackExtra.textContent = "IPv4, IPv6"
-        codeDualstackHostname.classList.add("endpoint-ipv6-dualstack");
+        tdDualstackExtra.textContent = 'IPv4, IPv6';
+        codeDualstackHostname.classList.add('endpoint-ipv6-dualstack');
     } else if (row.endpoint_dualstack_has_ipv6) {
-        tdDualstackExtra.textContent = "IPv6 ONLY"
-        codeDualstackHostname.classList.add("endpoint-ipv6-dualstack");
+        tdDualstackExtra.textContent = 'IPv6 ONLY';
+        codeDualstackHostname.classList.add('endpoint-ipv6-dualstack');
     } else if (row.endpoint_dualstack_has_ipv4) {
-        tdDualstackExtra.textContent = "IPv4 ONLY"
-        codeDualstackHostname.classList.add("endpoint-ipv4");
+        tdDualstackExtra.textContent = 'IPv4 ONLY';
+        codeDualstackHostname.classList.add('endpoint-ipv4');
     } else {
-        tdDualstackExtra.textContent = "-"
-        codeDualstackHostname.classList.add("endpoint-nx");
+        tdDualstackExtra.textContent = '-';
+        codeDualstackHostname.classList.add('endpoint-nx');
     }
 
     return tooltipDiv;
@@ -289,31 +417,29 @@ function populateRegionDropdown() {
         dropdown.appendChild(label);
     }
 
-    // Add Select All / Clear All buttons
     const buttonContainer = document.createElement('div');
     buttonContainer.className = 'flex justify-between px-2 py-2 border-t sticky bottom-0 bg-white';
 
     const selectAllBtn = document.createElement('button');
     selectAllBtn.textContent = 'Select all matching';
     selectAllBtn.className = 'text-xs bg-blue-500 text-white px-2 py-1 rounded hover:bg-blue-600';
-    selectAllBtn.onclick = (() => {
+    selectAllBtn.onclick = () => {
         const visibleLabels = document.querySelectorAll('#region-dropdown label:not([style*="display: none"])');
         visibleLabels.forEach(label => {
             const checkbox = label.querySelector('input[type="checkbox"]');
             if (checkbox) checkbox.checked = true;
         });
         handleRegionChange();
-    });
+    };
 
     const resetBtn = document.createElement('button');
     resetBtn.textContent = 'Reset';
     resetBtn.className = 'text-xs bg-gray-500 text-white px-2 py-1 rounded hover:bg-gray-600';
-    resetBtn.onclick = (() => {
-        // nb: can't use handleRegionChange() here, as it uses the currently-selected boxes
+    resetBtn.onclick = () => {
         setSelectedRegions(null);
         loadEndpointsTable();
         populateRegionDropdown();
-    });
+    };
 
     buttonContainer.appendChild(selectAllBtn);
     buttonContainer.appendChild(resetBtn);
@@ -325,7 +451,6 @@ function filterRegions() {
     const filter = input.value.toLowerCase();
     const labels = document.querySelectorAll('#region-dropdown label');
 
-    // Show dropdown when typing
     document.getElementById('region-dropdown').classList.remove('hidden');
 
     labels.forEach(label => {
@@ -354,7 +479,6 @@ function filterServices(input) {
     }
 }
 
-// Close dropdown when clicking outside
 document.addEventListener('click', function(event) {
     const dropdown = document.getElementById('region-dropdown');
     const input = document.getElementById('region-search');
@@ -371,8 +495,7 @@ document.addEventListener('click', function(event) {
 });
 
 document.addEventListener('keydown', function(event) {
-    if (event.key !== 'Escape' || event.target.id !== "region-search") {
-        // Only handle escape for the region search input
+    if (event.key !== 'Escape' || event.target.id !== 'region-search') {
         return;
     }
 
@@ -383,7 +506,10 @@ document.addEventListener('keydown', function(event) {
     });
 });
 
-initSqliteFile().then(() => {
+initSqliteBlood().then((ok) => {
+    if (!ok) return;
     loadEndpointsTable();
     populateRegionDropdown();
+}).catch((err) => {
+    showMatrixError(err);
 });

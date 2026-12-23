@@ -27,7 +27,10 @@ fi
 # Step 1: Fetch data (or restore from S3 if skipping)
 if test "$SKIP_GET" = 1; then
     echo "Skipping data fetch, restoring from S3..."
+    mkdir -p web/zola/static
     aws s3 cp "$S3BASE"/endpoints.text web/zola/static/endpoints.text
+    aws s3 cp "$S3BASE"/endpoints.json web/zola/static/endpoints.json
+    aws s3 cp "$S3BASE"/endpoints.sqlite web/zola/static/endpoints.sqlite
 else
     scripts/fetch-data.sh $LIVE_ARG
 fi

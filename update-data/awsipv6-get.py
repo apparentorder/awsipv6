@@ -100,6 +100,7 @@ print(f"Writing output to {sqlite_path} ...")
 
 with sqlite3.connect(sqlite_path) as conn_sqlite:
     cur_sqlite = conn_sqlite.cursor()
+    cur_sqlite.execute("PRAGMA page_size = 32768")
     cur_sqlite.execute("""
         CREATE TABLE IF NOT EXISTS region (
             region_name TEXT,
@@ -126,7 +127,7 @@ with sqlite3.connect(sqlite_path) as conn_sqlite:
         WITHOUT ROWID
     """)
 
-    for region_name, region_data in all_regions.items():
+    for region_name, region_data in sorted(all_regions.items()):
         cur_sqlite.execute("""
             INSERT INTO region (region_name, partition_name, description)
             VALUES (?, ?, ?)
@@ -137,7 +138,7 @@ with sqlite3.connect(sqlite_path) as conn_sqlite:
             region_data['description'],
         ))
 
-    for ep in endpoints:
+    for ep in sorted(endpoints, key=lambda e: (e['service'], e['region'], e['partition'])):
         ep_default = ep['endpoint_default']
         ep_dualstack = ep['endpoint_dualstack']
 
@@ -172,6 +173,12 @@ with sqlite3.connect(sqlite_path) as conn_sqlite:
             int(ep_dualstack.get('has_ipv4', False)),
             int(ep_dualstack.get('has_ipv6', False)),
         ))
+
+    conn_sqlite.commit()
+
+with sqlite3.connect(sqlite_path) as conn_vacuum:
+    conn_vacuum.isolation_level = None
+    conn_vacuum.execute("VACUUM")
 
 print()
 
