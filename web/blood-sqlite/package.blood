@@ -1,0 +1,9 @@
+Package {
+    name: "sqlreader"
+    src: "."
+    entry: "sqlreader.root"
+    deps: []
+    caps: []
+    test_caps: []
+    ffi: Ffi { symbols: ["sqlreader_*"] }
+}

@@ -60,7 +60,6 @@ html = f'''
         </div> <!-- main-content -->
     </div> <!-- everything -->
 
-    <script defer src="assets/sql.js/sql-wasm.js"></script>
     <script defer src="assets/endpoints-matrix.js"></script>
 '''
 
