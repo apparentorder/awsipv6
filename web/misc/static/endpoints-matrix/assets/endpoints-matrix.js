@@ -159,8 +159,7 @@ function getSharedTooltip() {
     tip.setAttribute('role', 'tooltip');
 
     tip.addEventListener('pointerenter', () => {
-        clearTimeout(tooltipHideTimer);
-        tooltipHideTimer = null;
+        clearTooltipTimers();
     });
     tip.addEventListener('pointerleave', (event) => {
         if (activeTooltipCell && event.relatedTarget instanceof Node && activeTooltipCell.contains(event.relatedTarget)) {
@@ -334,12 +333,17 @@ function initMatrixTooltipDelegation() {
         const toTd = event.relatedTarget instanceof Element ? event.relatedTarget.closest('td') : null;
         if (toTd === td) return;
 
+        // Clear any pending show before the tooltip-contains early return; otherwise a
+        // neighbor cell armed while crossing the gap can still fire after we enter the tip.
+        if (tooltipShowTimer !== null) {
+            clearTimeout(tooltipShowTimer);
+            tooltipShowTimer = null;
+        }
+
         if (sharedTooltipEl && event.relatedTarget instanceof Node && sharedTooltipEl.contains(event.relatedTarget)) {
             return;
         }
 
-        clearTimeout(tooltipShowTimer);
-        tooltipShowTimer = null;
         scheduleHideSharedTooltip();
     });
 
