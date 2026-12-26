@@ -240,7 +240,6 @@ function fillSharedTooltip(row) {
     const tdDefaultHostname = trDefault.appendChild(document.createElement('td'));
     const codeDefaultHostname = tdDefaultHostname.appendChild(document.createElement('code'));
     codeDefaultHostname.textContent = row.endpoint_default_hostname;
-    codeDefaultHostname.title = 'Click to copy';
     codeDefaultHostname.style.cursor = 'pointer';
     codeDefaultHostname.onclick = () => copyToClipboard(row.endpoint_default_hostname, codeDefaultHostname);
 
@@ -268,7 +267,6 @@ function fillSharedTooltip(row) {
     const tdDualstackHostname = trDualstack.appendChild(document.createElement('td'));
     const codeDualstackHostname = tdDualstackHostname.appendChild(document.createElement('code'));
     codeDualstackHostname.textContent = row.endpoint_dualstack_hostname;
-    codeDualstackHostname.title = 'Click to copy';
     codeDualstackHostname.style.cursor = 'pointer';
     codeDualstackHostname.onclick = () => copyToClipboard(row.endpoint_dualstack_hostname, codeDualstackHostname);
 
@@ -484,7 +482,6 @@ function loadEndpointsTable() {
             // Minimal cell markup: status label only. Tooltip content lives in one shared element.
             const tdEl = tr.insertCell(-1);
             tdEl.style.cursor = 'pointer';
-            tdEl.title = 'Click to copy hostname(s)';
             tdEl.classList.add(EPDB_STATUS_CLASS[status]);
             tdEl.textContent = EPDB_STATUS_LABEL[status];
             matrixCellData.set(tdEl, row);

@@ -345,8 +345,16 @@ code {
 .progress-table {
   width: auto;
   table-layout: auto;
-  font-size: 0.75rem;
+  font-size: 0.7rem;
   line-height: 1.15;
+  margin: 0;
+}
+
+.progress-table th,
+.progress-table td {
+  padding: 0;
+  border-bottom: none;
+  font-size: inherit;
 }
 
 .progress-table th,
@@ -408,20 +416,30 @@ code {
 
 .matrix-tooltip-head {
   font-family: var(--font-mono);
-  font-size: 0.875rem;
+  font-size: 0.7rem;
   text-align: left;
   font-weight: 500;
+  padding: 0 0 0.1rem;
 }
 
 .matrix-tooltip-endpoints {
-  font-size: 0.875rem;
+  font-size: 0.7rem;
   text-align: left;
   font-weight: 400;
-  padding: 0.25rem;
+  padding: 0;
+  line-height: 1.2;
+}
+
+.matrix-tooltip-endpoints td {
+  padding: 0.05rem 0.35rem 0.05rem 0;
+  border: none;
+  white-space: nowrap;
 }
 
 .matrix-tooltip-endpoints code {
   font-weight: 500;
+  padding: 0 0.15rem;
+  border: none;
 }
 
 .tooltip-container:hover .tooltip {
@@ -447,6 +465,10 @@ code {
   z-index: 50;
   margin-top: 0;
   pointer-events: auto;
+  padding: 0.2rem 0.35rem;
+  font-size: 0.7rem;
+  line-height: 1.2;
+  max-width: min(36rem, calc(100vw - 1rem));
 }
 
 #matrix-shared-tooltip.tooltip-visible {
@@ -566,7 +588,7 @@ main li {
   border: none;
 }
 
-main table {
+main table:not(.progress-table):not(.data-table) {
   width: 100%;
   border-collapse: collapse;
   margin: 0.75rem 0 1rem;
@@ -574,30 +596,30 @@ main table {
 }
 
 @media (max-width: 640px) {
-  main table {
+  main table:not(.progress-table):not(.data-table) {
     font-size: 0.8rem;
   }
 
-  main table th,
-  main table td {
+  main table:not(.progress-table):not(.data-table) th,
+  main table:not(.progress-table):not(.data-table) td {
     padding: 0.3rem 0.3rem;
   }
 }
 
-main table th,
-main table td {
+main table:not(.progress-table):not(.data-table) th,
+main table:not(.progress-table):not(.data-table) td {
   border-bottom: 1px dashed var(--border);
   padding: 0.4rem 0.5rem;
   text-align: left;
 }
 
-main table th {
+main table:not(.progress-table):not(.data-table) th {
   font-family: var(--font-mono);
   font-weight: 500;
   color: var(--muted);
 }
 
-main table td:first-child {
+main table:not(.progress-table):not(.data-table) td:first-child {
   font-family: var(--font-mono);
   font-variant-ligatures: none;
 }
