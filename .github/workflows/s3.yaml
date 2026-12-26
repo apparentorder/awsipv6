@@ -37,7 +37,7 @@ jobs:
       - name: install zola
         run: |
           curl -Lo zola.tgz https://github.com/getzola/zola/releases/download/v0.23.6/zola-v0.23.6-x86_64-unknown-linux-gnu.tar.gz
-          sha256sum --check .github/zola.sha256
+          sha256sum --check scripts/zola.sha256
           tar xf zola.tgz
           sudo install -m 755 zola /usr/local/bin/
       - name: build beta
