@@ -20,6 +20,7 @@ import botocore.session
 import botocore.exceptions
 import json
 import socket
+import time
 
 
 # Service blacklist - services that require additional parameters
@@ -146,6 +147,38 @@ def get_all_regions(botocore_session, use_test_data=False):
     return all_regions
 
 
+# Permanent "no address of this family" answers from getaddrinfo.
+_NO_ADDRESS = {
+    socket.EAI_NONAME,
+    getattr(socket, "EAI_NODATA", socket.EAI_NONAME),
+    getattr(socket, "EAI_ADDRFAMILY", socket.EAI_NONAME),
+    getattr(socket, "EAI_FAMILY", socket.EAI_NONAME),
+}
+
+
+def _family_resolves(hostname, family, attempts=4):
+    """Return True if hostname has addresses of this family.
+
+    Query A and AAAA separately; AF_UNSPEC can return one family when the
+    other lookup fails. Retry transient errors; raise if they persist.
+    """
+    delay = 0.25
+    last_error = None
+    for attempt in range(attempts):
+        try:
+            return bool(socket.getaddrinfo(
+                hostname, 443, family, socket.SOCK_STREAM
+            ))
+        except socket.gaierror as exc:
+            if exc.errno in _NO_ADDRESS:
+                return False
+            last_error = exc
+            if attempt + 1 < attempts:
+                time.sleep(delay)
+                delay *= 2
+    raise last_error
+
+
 def resolve_endpoint(hostname):
     """
     Resolve hostname and detect IPv4/IPv6 support via DNS.
@@ -165,13 +198,8 @@ def resolve_endpoint(hostname):
     if hostname is None:
         return result
 
-    try:
-        for (family, _socktype, _proto, _canon_name, _addr) in socket.getaddrinfo(hostname, 443):
-            result["has_ipv4"] |= (family == socket.AddressFamily.AF_INET)
-            result["has_ipv6"] |= (family == socket.AddressFamily.AF_INET6)
-    except socket.gaierror:
-        # Name not known, probably
-        pass
+    result["has_ipv4"] = _family_resolves(hostname, socket.AF_INET)
+    result["has_ipv6"] = _family_resolves(hostname, socket.AF_INET6)
 
     # If neither IP version resolved, clear hostname
     if not result["has_ipv4"] and not result["has_ipv6"]:
