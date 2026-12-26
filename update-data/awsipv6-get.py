@@ -35,14 +35,7 @@ botocore_session = get_botocore_session()
 all_regions = get_all_regions(botocore_session, use_test_data=use_test_data)
 
 # Collect all endpoints into a list
-endpoints = []
-last_service = None
-for ep in collect_endpoints(botocore_session, use_test_data=use_test_data):
-    service_name = ep['service']
-    if service_name != last_service:
-        print(f'* {service_name} ...')
-        last_service = service_name
-    endpoints.append(ep)
+endpoints = list(collect_endpoints(botocore_session, use_test_data=use_test_data))
 
 print()
 
