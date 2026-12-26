@@ -1,3 +1,4 @@
+(() => {
 const EPDB_STATUS_CLASS = ['endpoint-nx', 'endpoint-ipv4', 'endpoint-ipv6-dualstack', 'endpoint-ipv6'];
 const EPDB_STATUS_LABEL = ['-', 'IPv4', 'opt-in', 'IPv6'];
 
@@ -151,7 +152,7 @@ function handleCellClick(row, td) {
 }
 
 function getSharedTooltip() {
-    if (sharedTooltipEl) return sharedTooltipEl;
+    if (sharedTooltipEl && sharedTooltipEl.isConnected) return sharedTooltipEl;
 
     const tip = document.createElement('div');
     tip.id = 'matrix-shared-tooltip';
@@ -183,9 +184,10 @@ function clearTooltipTimers() {
 function hideSharedTooltip() {
     clearTooltipTimers();
     activeTooltipCell = null;
-    if (!sharedTooltipEl) return;
-    sharedTooltipEl.classList.remove('tooltip-visible');
-    sharedTooltipEl.replaceChildren();
+    const tip = document.getElementById('matrix-shared-tooltip');
+    if (!tip) return;
+    tip.classList.remove('tooltip-visible');
+    tip.replaceChildren();
 }
 
 function scheduleHideSharedTooltip() {
@@ -354,8 +356,15 @@ function initMatrixTooltipDelegation() {
         if (row) handleCellClick(row, td);
     });
 
-    window.addEventListener('scroll', hideSharedTooltip, true);
-    window.addEventListener('resize', hideSharedTooltip);
+    if (!window.__awsipv6MatrixTooltipWindowBound) {
+        window.__awsipv6MatrixTooltipWindowBound = true;
+        window.addEventListener('scroll', () => {
+            document.getElementById('matrix-shared-tooltip')?.classList.remove('tooltip-visible');
+        }, true);
+        window.addEventListener('resize', () => {
+            document.getElementById('matrix-shared-tooltip')?.classList.remove('tooltip-visible');
+        });
+    }
 }
 
 function setSelectedRegions(regionList) {
@@ -619,34 +628,41 @@ function filterServices(input) {
     }
 }
 
-document.addEventListener('click', function(event) {
-    const dropdown = document.getElementById('region-dropdown');
-    const input = document.getElementById('region-search');
+if (!window.__awsipv6MatrixUiBound) {
+    window.__awsipv6MatrixUiBound = true;
 
-    if (!input) return;
+    document.addEventListener('click', function(event) {
+        const dropdown = document.getElementById('region-dropdown');
+        const input = document.getElementById('region-search');
 
-    if (!input.contains(event.target) && !dropdown.contains(event.target)) {
-        dropdown.classList.add('hidden');
-        input.value = '';
+        if (!input) return;
+
+        if (!input.contains(event.target) && !dropdown.contains(event.target)) {
+            dropdown.classList.add('hidden');
+            input.value = '';
+            document.querySelectorAll('#region-dropdown label').forEach(label => {
+                label.style.display = '';
+            });
+        }
+    });
+
+    document.addEventListener('keydown', function(event) {
+        if (event.key !== 'Escape') return;
+
+        hideSharedTooltip();
+
+        if (event.target.id !== 'region-search') return;
+
+        event.target.value = '';
+        document.getElementById('region-dropdown').classList.add('hidden');
         document.querySelectorAll('#region-dropdown label').forEach(label => {
             label.style.display = '';
         });
-    }
-});
-
-document.addEventListener('keydown', function(event) {
-    if (event.key !== 'Escape') return;
-
-    hideSharedTooltip();
-
-    if (event.target.id !== 'region-search') return;
-
-    event.target.value = '';
-    document.getElementById('region-dropdown').classList.add('hidden');
-    document.querySelectorAll('#region-dropdown label').forEach(label => {
-        label.style.display = '';
     });
-});
+}
+
+window.filterServices = filterServices;
+window.filterRegions = filterRegions;
 
 initSqliteBlood().then((ok) => {
     if (!ok) return;
@@ -656,3 +672,4 @@ initSqliteBlood().then((ok) => {
 }).catch((err) => {
     showMatrixError(err);
 });
+})();
