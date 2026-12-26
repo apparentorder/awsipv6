@@ -22,6 +22,7 @@ import botocore.exceptions
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import socket
+import sys
 import time
 
 
@@ -262,20 +263,28 @@ def resolve_hostnames(hostnames, previous_dns=None):
         except socket.gaierror as exc:
             failed.add(hostname)
             family = "A" if key == "has_ipv4" else "AAAA"
-            print(f"WARNING: {hostname} {family} lookup failed: {exc}")
+            print(
+                f"WARNING: {hostname} {family} lookup failed: {exc}",
+                file=sys.stderr,
+            )
         waiting[hostname] -= 1
         if waiting[hostname] == 0:
+            if hostname in failed:
+                previous = previous_dns.get(hostname)
+                if previous is not None:
+                    partial[hostname] = dict(previous)
+                    print(
+                        f"WARNING: keeping previous DNS result for {hostname}",
+                        file=sys.stderr,
+                    )
+                else:
+                    print(
+                        f"WARNING: no previous DNS result for {hostname}",
+                        file=sys.stderr,
+                    )
             done += 1
             if done % 500 == 0 or done == len(unique):
                 print(f"Resolved {done}/{len(unique)} hostnames")
-
-    for hostname in failed:
-        previous = previous_dns.get(hostname)
-        if previous is not None:
-            partial[hostname] = dict(previous)
-            print(f"WARNING: keeping previous DNS result for {hostname}")
-        else:
-            print(f"WARNING: no previous DNS result for {hostname}")
 
     for hostname, result in partial.items():
         if not result["has_ipv4"] and not result["has_ipv6"]:
@@ -310,7 +319,7 @@ def get_service_hostname(service_name, region_name, botocore_session, use_dualst
             config=config,
         )
     except botocore.exceptions.EndpointVariantError as e:
-        print(f"WARNING:  Resolving {service_name} in {region_name}: {e}")
+        print(f"WARNING:  Resolving {service_name} in {region_name}: {e}", file=sys.stderr)
         return None
 
     # Get any operation to resolve the endpoint
@@ -332,7 +341,10 @@ def get_service_hostname(service_name, region_name, botocore_session, use_dualst
         )
         return urllib.parse.urlparse(result[0]).netloc
     except Exception as e:
-        print(f"ERROR:  Resolving for service {service_name} in {region_name}: {e}")
+        print(
+            f"ERROR:  Resolving for service {service_name} in {region_name}: {e}",
+            file=sys.stderr,
+        )
         return None
 
 
