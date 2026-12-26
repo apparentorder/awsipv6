@@ -216,11 +216,58 @@ def resolve_endpoint(hostname):
     return result
 
 
-def resolve_hostnames(hostnames):
+_FAMILY = {
+    "has_ipv4": socket.AF_INET,
+    "has_ipv6": socket.AF_INET6,
+}
+_FAMILY_LABEL = {
+    "has_ipv4": "A",
+    "has_ipv6": "AAAA",
+}
+
+
+def dns_cache_from_endpoints(endpoints):
+    """Map hostname -> previous DNS result from a published endpoint list."""
+    cache = {}
+    for endpoint in endpoints:
+        for key in ("endpoint_default", "endpoint_dualstack"):
+            item = endpoint.get(key) or {}
+            hostname = item.get("hostname")
+            if hostname:
+                cache[hostname] = {
+                    "hostname": hostname,
+                    "has_ipv4": bool(item.get("has_ipv4")),
+                    "has_ipv6": bool(item.get("has_ipv6")),
+                }
+    return cache
+
+
+def _collect_lookups(pending, partial, waiting, total, done):
+    """Drain lookup futures. Return failed (hostname, key, error) triples."""
+    failures = []
+    for fut in as_completed(pending):
+        hostname, key = pending[fut]
+        try:
+            partial[hostname][key] = fut.result()
+        except socket.gaierror as exc:
+            failures.append((hostname, key, exc))
+            print(f"WARNING: {hostname} {_FAMILY_LABEL[key]} lookup failed: {exc}")
+        waiting[hostname] -= 1
+        if waiting[hostname] == 0:
+            done += 1
+            if done % 500 == 0 or done == total:
+                print(f"Resolved {done}/{total} hostnames")
+    return failures, done
+
+
+def resolve_hostnames(hostnames, previous_dns=None):
     """Resolve unique hostnames with a bounded worker pool.
 
     Returns a dict mapping hostname -> resolve_endpoint() result.
+    Persistent lookup failures reuse previous_dns when that hostname is
+    present; otherwise the run fails after the queue finishes.
     """
+    previous_dns = previous_dns or {}
     cache = {
         None: {
             "hostname": None,
@@ -251,15 +298,40 @@ def resolve_hostnames(hostnames):
             hostname, "has_ipv6"
         )
 
-    done = 0
-    for fut in as_completed(pending):
-        hostname, key = pending[fut]
-        partial[hostname][key] = fut.result()
-        waiting[hostname] -= 1
-        if waiting[hostname] == 0:
-            done += 1
-            if done % 500 == 0 or done == len(unique):
-                print(f"Resolved {done}/{len(unique)} hostnames")
+    failures, done = _collect_lookups(
+        pending, partial, waiting, len(unique), 0
+    )
+
+    if failures:
+        print(f"Retrying {len(failures)} failed lookups ...")
+        retry = {}
+        retry_waiting = {hostname: 0 for hostname in unique}
+        for hostname, key, _exc in failures:
+            retry[_DNS_POOL.submit(
+                _family_resolves, hostname, _FAMILY[key]
+            )] = (hostname, key)
+            retry_waiting[hostname] += 1
+        failures, _done = _collect_lookups(
+            retry, partial, retry_waiting, len(unique), done
+        )
+
+    unresolved = []
+    for hostname, key, exc in failures:
+        previous = previous_dns.get(hostname)
+        if previous is not None:
+            partial[hostname][key] = previous[key]
+            print(
+                f"WARNING: keeping previous {_FAMILY_LABEL[key]} result "
+                f"for {hostname}"
+            )
+        else:
+            unresolved.append(f"{hostname} {_FAMILY_LABEL[key]}: {exc}")
+
+    if unresolved:
+        raise RuntimeError(
+            "DNS lookups failed with no previous result:\n"
+            + "\n".join(unresolved)
+        )
 
     for hostname, result in partial.items():
         if not result["has_ipv4"] and not result["has_ipv6"]:
@@ -320,7 +392,7 @@ def get_service_hostname(service_name, region_name, botocore_session, use_dualst
         return None
 
 
-def collect_endpoints(botocore_session, use_test_data=False):
+def collect_endpoints(botocore_session, use_test_data=False, previous_dns=None):
     """
     Generator that yields endpoint data for all services in all regions.
 
@@ -380,7 +452,7 @@ def collect_endpoints(botocore_session, use_test_data=False):
             hostnames.append(hostname_default)
             hostnames.append(hostname_dualstack)
 
-    dns = resolve_hostnames(hostnames)
+    dns = resolve_hostnames(hostnames, previous_dns=previous_dns)
 
     for service_name, partition_name, region_name, hostname_default, hostname_dualstack in pending:
         yield {
@@ -468,6 +540,7 @@ __all__ = [
     'get_all_regions',
     'resolve_endpoint',
     'resolve_hostnames',
+    'dns_cache_from_endpoints',
     'get_service_hostname',
     'collect_endpoints',
     'calculate_stats',

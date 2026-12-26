@@ -20,7 +20,13 @@ sys.path.insert(0, f"{botocore_repo}")
 
 import botocore
 import sqlite3
-from Endpoints import collect_endpoints, get_all_regions, get_botocore_session
+from Endpoints import (
+    collect_endpoints,
+    dns_cache_from_endpoints,
+    get_all_regions,
+    get_botocore_session,
+    load_endpoints_from_json,
+)
 
 # check for dummy tag to make sure we haven't accidentally imported the
 # system-provided botocore
@@ -34,8 +40,19 @@ print(f"Gathering endpoint data ...")
 botocore_session = get_botocore_session()
 all_regions = get_all_regions(botocore_session, use_test_data=use_test_data)
 
+previous_dns = {}
+prev_path = os.environ.get(
+    "AWSIPV6_PREV_ENDPOINTS", "/tmp/awsipv6-endpoints-prev.json"
+)
+if os.path.exists(prev_path):
+    previous_dns = dns_cache_from_endpoints(load_endpoints_from_json(prev_path))
+
 # Collect all endpoints into a list
-endpoints = list(collect_endpoints(botocore_session, use_test_data=use_test_data))
+endpoints = list(collect_endpoints(
+    botocore_session,
+    use_test_data=use_test_data,
+    previous_dns=previous_dns,
+))
 
 print()
 

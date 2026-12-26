@@ -32,6 +32,7 @@ if test "$SKIP_GET" = 1; then
     aws s3 cp "$S3BASE"/endpoints.json web/zola/static/endpoints.json
     aws s3 cp "$S3BASE"/endpoints.sqlite web/zola/static/endpoints.sqlite
 else
+    aws s3 cp "$S3BASE"/endpoints.json /tmp/awsipv6-endpoints-prev.json || true
     scripts/fetch-data.sh $LIVE_ARG
 fi
 
