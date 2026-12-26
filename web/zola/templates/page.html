@@ -2,7 +2,7 @@
 
 {% block content %}
 <div class="max-w-6xl mx-auto">
-  {% if page.path is containing("intro") %}
+  {% if page.path is containing(pat="intro") %}
     <div class="card-grid">
       {{ page.content | safe }}
     </div>
