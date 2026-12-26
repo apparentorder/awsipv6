@@ -26,7 +26,6 @@ import sys
 import time
 
 
-
 # Service blacklist - services that require additional parameters
 SERVICE_BLACKLIST = {
     "cloudfront-keyvaluestore": "KVS ARN must be provided to use this service",
@@ -162,6 +161,7 @@ _NO_ADDRESS = {
     getattr(socket, "EAI_ADDRFAMILY", socket.EAI_NONAME),
     getattr(socket, "EAI_FAMILY", socket.EAI_NONAME),
 }
+
 
 def _family_resolves(hostname, family, attempts=4):
     """Return True if hostname has addresses of this family.
