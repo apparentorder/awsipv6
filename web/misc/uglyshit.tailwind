@@ -11,34 +11,32 @@
 
 :root {
   color-scheme: light dark;
-  --bg: #efece4;
-  --card: #f7f5ef;
+  --bg: #ffffff;
+  --card: #f7f7f5;
   --fg: #1c1b19;
-  --muted: #5f5c55;
-  --border: #d4cfc3;
+  --muted: #5c5a55;
+  --border: #d6d3cb;
   --accent: #b54a1f;
-  --grid: rgba(28, 27, 25, 0.045);
-  --color-endpoint-ipv6: #6fbf73;
-  --color-endpoint-ipv6-dualstack: #b7d4e8;
-  --color-endpoint-ipv4: #e8b4b0;
-  --color-endpoint-mixed: #e8c48a;
-  --color-endpoint-nx: #ddd8cc;
+  --color-endpoint-ipv6: #4ade80;
+  --color-endpoint-ipv6-dualstack: #bae6fd;
+  --color-endpoint-ipv4: #fecaca;
+  --color-endpoint-mixed: #fed7aa;
+  --color-endpoint-nx: #e5e7eb;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #141311;
-    --card: #1c1b18;
-    --fg: #ece8df;
-    --muted: #9a958a;
-    --border: #3a3730;
+    --bg: #111827;
+    --card: #1f2937;
+    --fg: #f3f4f6;
+    --muted: #9ca3af;
+    --border: #4b5563;
     --accent: #e08a4a;
-    --grid: rgba(236, 232, 223, 0.04);
-    --color-endpoint-ipv6: #2f6b3a;
-    --color-endpoint-ipv6-dualstack: #2a5a78;
-    --color-endpoint-ipv4: #8a3d3d;
-    --color-endpoint-mixed: #8a5a28;
-    --color-endpoint-nx: #3a3730;
+    --color-endpoint-ipv6: #15803d;
+    --color-endpoint-ipv6-dualstack: #0369a1;
+    --color-endpoint-ipv4: #991b1b;
+    --color-endpoint-mixed: #c2410c;
+    --color-endpoint-nx: #374151;
   }
 }
 
@@ -49,10 +47,6 @@ html {
 
 body {
   background-color: var(--bg);
-  background-image:
-    linear-gradient(var(--grid) 1px, transparent 1px),
-    linear-gradient(90deg, var(--grid) 1px, transparent 1px);
-  background-size: 1.5rem 1.5rem;
   color: var(--fg);
   font-family: var(--font-sans);
   font-size: 15px;
@@ -123,26 +117,26 @@ body {
 }
 
 .site-nav a {
-  color: var(--fg);
-  text-decoration: none;
-}
-
-.site-nav a:hover,
-.site-nav a:focus-visible {
   color: var(--accent);
   text-decoration: underline;
   text-underline-offset: 0.18em;
 }
 
+.site-nav a:hover,
+.site-nav a:focus-visible {
+  color: var(--fg);
+}
+
 .site-footer {
   margin-top: auto;
-  border-top: 1px dashed var(--border);
+  border-top: 1px solid var(--border);
   background: var(--card);
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 0.75rem;
+  font-size: 0.7rem;
   font-variant-ligatures: none;
-  padding: 0.7rem 0.75rem;
+  padding: 0.2rem 0.5rem;
+  line-height: 1.35;
 }
 
 .site-footer a {
@@ -190,10 +184,14 @@ body {
 
 .data-table {
   text-align: center;
-  font-size: 0.75rem;
+  font-size: 0.7rem;
   width: 100%;
   table-layout: auto;
   white-space: nowrap;
+  line-height: 1.15;
+}
+
+.data-table th {
   font-family: var(--font-mono);
   font-variant-ligatures: none;
 }
@@ -374,28 +372,29 @@ code {
 
 #matrix-table-head th {
   text-align: center;
-  padding-left: 0.25rem;
-  padding-right: 0.25rem;
+  padding: 0.1rem 0.25rem;
   font-family: var(--font-mono);
   font-weight: 500;
 }
 
 #matrix-table-body tr:nth-child(odd) {
-  background: color-mix(in srgb, var(--card) 70%, var(--bg));
+  background: var(--card);
 }
 
 #matrix-table-body th {
   text-align: left;
   font-family: var(--font-mono);
   font-weight: 400;
+  padding: 0.05rem 0.3rem;
 }
 
 #matrix-table-body td {
   border: 1px dotted var(--border);
+  padding: 0.05rem 0.2rem;
 }
 
 .matrix-region-desc {
-  font-size: 0.75rem;
+  font-size: 0.65rem;
   color: var(--muted);
   font-weight: 400;
 }

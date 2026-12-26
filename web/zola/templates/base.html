@@ -5,8 +5,8 @@
 	<meta name="viewport" content="width=device-width, initial-scale=1.0">
 	<meta charset="UTF-8">
 	<meta name="color-scheme" content="light dark">
-	<meta name="theme-color" content="#efece4" media="(prefers-color-scheme: light)">
-	<meta name="theme-color" content="#141311" media="(prefers-color-scheme: dark)">
+	<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+	<meta name="theme-color" content="#111827" media="(prefers-color-scheme: dark)">
 	<meta name="twitter:card" content="summary_large_image">
 	<meta property="og:title" content="{{ page.title | default(value=config.title) }}">
 	<meta name="description" content="{{ page.description or config.description }}">
@@ -18,9 +18,9 @@
 	<link rel="stylesheet" href="{{ config.base_url | safe }}/assets/fonts.css">
 	<script defer src="{{ config.base_url | safe }}/assets/htmx.min.js"></script>
 	<style>
-		html { background: #efece4; }
+		html { background: #ffffff; }
 		@media (prefers-color-scheme: dark) {
-			html { background: #141311; }
+			html { background: #111827; }
 		}
 	</style>
 </head>
@@ -62,13 +62,8 @@
 </main>
 
 <footer class="site-footer">
-	<div>
-		Contact and legal info: <a href="https://dkinfra.de">dkinfra.de</a>.
-	</div>
-
-	<div>
-		This site is not affiliated with Amazon Web Services (AWS).
-	</div>
+	Contact and legal info: <a href="https://dkinfra.de">dkinfra.de</a>.
+	This site is not affiliated with Amazon Web Services (AWS).
 </footer>
 <script>
 document.addEventListener('DOMContentLoaded', function() {
