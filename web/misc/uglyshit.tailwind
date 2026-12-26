@@ -11,11 +11,11 @@
 
 :root {
   color-scheme: light dark;
-  --bg: #ffffff;
-  --card: #f7f7f5;
+  --bg: #f4f2ec;
+  --card: #faf8f4;
   --fg: #1c1b19;
   --muted: #5c5a55;
-  --border: #d6d3cb;
+  --border: #ddd8ce;
   --accent: #b54a1f;
   --color-endpoint-ipv6: #4ade80;
   --color-endpoint-ipv6-dualstack: #bae6fd;
@@ -26,11 +26,11 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #111827;
-    --card: #1f2937;
-    --fg: #f3f4f6;
-    --muted: #9ca3af;
-    --border: #4b5563;
+    --bg: #1a1916;
+    --card: #24221e;
+    --fg: #ece8df;
+    --muted: #9a958a;
+    --border: #3f3c35;
     --accent: #e08a4a;
     --color-endpoint-ipv6: #15803d;
     --color-endpoint-ipv6-dualstack: #0369a1;
@@ -548,6 +548,21 @@ main ol {
 
 main li {
   margin-bottom: 0.25rem;
+}
+
+.changes-list {
+  list-style: none;
+  padding-left: 0;
+}
+
+.changes-list li {
+  margin-bottom: 0.1rem;
+}
+
+.changes-list code {
+  padding: 0;
+  background: transparent;
+  border: none;
 }
 
 main table {

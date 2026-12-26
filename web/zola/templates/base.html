@@ -5,8 +5,8 @@
 	<meta name="viewport" content="width=device-width, initial-scale=1.0">
 	<meta charset="UTF-8">
 	<meta name="color-scheme" content="light dark">
-	<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
-	<meta name="theme-color" content="#111827" media="(prefers-color-scheme: dark)">
+	<meta name="theme-color" content="#f4f2ec" media="(prefers-color-scheme: light)">
+	<meta name="theme-color" content="#1a1916" media="(prefers-color-scheme: dark)">
 	<meta name="twitter:card" content="summary_large_image">
 	<meta property="og:title" content="{{ page.title | default(value=config.title) }}">
 	<meta name="description" content="{{ page.description or config.description }}">
@@ -18,9 +18,9 @@
 	<link rel="stylesheet" href="{{ config.base_url | safe }}/assets/fonts.css">
 	<script defer src="{{ config.base_url | safe }}/assets/htmx.min.js"></script>
 	<style>
-		html { background: #ffffff; }
+		html { background: #f4f2ec; }
 		@media (prefers-color-scheme: dark) {
-			html { background: #111827; }
+			html { background: #1a1916; }
 		}
 	</style>
 </head>
