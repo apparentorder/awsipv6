@@ -16,9 +16,9 @@ collection.
 
 First of all, the raw data is available in several formats:
 
-- {{baselink(filename="endpoints.json.gz", description="JSON (gzip)", download=true)}}
-- {{baselink(filename="endpoints.sqlite.gz", description="SQLite (gzip)", download=true)}}
-- {{baselink(filename="endpoints.text", description="Plain text")}}
+- <a href="{{ config.base_url }}/endpoints.json.gz" download="endpoints.json.gz">JSON (gzip)</a>
+- <a href="{{ config.base_url }}/endpoints.sqlite.gz" download="endpoints.sqlite.gz">SQLite (gzip)</a>
+- <a href="{{ config.base_url }}/endpoints.text">Plain text</a>
 
 ## Service API Endpoints: Notes
 
