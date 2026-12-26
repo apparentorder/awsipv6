@@ -5,6 +5,8 @@
 	<meta name="viewport" content="width=device-width, initial-scale=1.0">
 	<meta charset="UTF-8">
 	<meta name="color-scheme" content="light dark">
+	<meta name="theme-color" content="#f4f2ec" media="(prefers-color-scheme: light)">
+	<meta name="theme-color" content="#1a1916" media="(prefers-color-scheme: dark)">
 	<meta name="twitter:card" content="summary_large_image">
 	<meta property="og:title" content="{{ page.title | default(value=config.title) }}">
 	<meta name="description" content="{{ page.description or config.description }}">
@@ -16,18 +18,19 @@
 	<link rel="stylesheet" href="{{ config.base_url | safe }}/assets/fonts.css">
 	<script defer src="{{ config.base_url | safe }}/assets/htmx.min.js"></script>
 	<style>
+		html { background: #f4f2ec; }
 		@media (prefers-color-scheme: dark) {
-			html { background: #111827; }
+			html { background: #1a1916; }
 		}
 	</style>
 </head>
 
-<body class="flex flex-col min-h-screen bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 transition-colors duration-200">
-<a href="#main-content" class="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:px-4 focus:py-2 focus:bg-orange-600 focus:text-white">Skip to content</a>
-<div class="sticky top-0">
+<body class="flex flex-col min-h-screen">
+<a href="#main-content" class="skip-link">Skip to content</a>
+<div class="site-chrome sticky top-0">
 	<header class="nav-header">{{ config.title }}</header>
-	<nav class="bg-gray-100 dark:bg-gray-800" hx-boost="true" hx-push-url="true" data-nav-close>
-		<button class="md:hidden p-1" aria-label="Toggle navigation" hx-on:click="document.getElementById('nav-content').classList.toggle('hidden')">
+	<nav class="site-nav" hx-boost="true" hx-push-url="true" data-nav-close>
+		<button class="nav-toggle md:hidden" aria-label="Toggle navigation" hx-on:click="document.getElementById('nav-content').classList.toggle('hidden')">
 			☰ Navigation
 		</button>
 		<div id="nav-content" class="hidden md:block">
@@ -58,14 +61,9 @@
 {% endblock content %}
 </main>
 
-<footer class="mt-auto border-t border-gray-300 dark:border-gray-600 p-1 text-xs bg-gray-100 dark:bg-gray-800">
-	<div>
-		Contact and legal info: <a href="https://dkinfra.de">dkinfra.de</a>.
-	</div>
-
-	<div>
-		This site is not affiliated with Amazon Web Services (AWS).
-	</div>
+<footer class="site-footer">
+	Contact and legal info: <a href="https://dkinfra.de">dkinfra.de</a>.
+	This site is not affiliated with Amazon Web Services (AWS).
 </footer>
 <script>
 document.addEventListener('DOMContentLoaded', function() {

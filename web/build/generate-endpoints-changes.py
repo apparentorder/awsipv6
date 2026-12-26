@@ -9,7 +9,7 @@ html_out = f'''
 
     <h1>Recent changes in public API endpoints</h1>
 
-    <div class="text-xs text-gray-500 dark:text-gray-400 font-light max-w-prose">
+    <div class="text-xs muted max-w-prose">
         This list is presented in <code>diff</code>-style output: Every
         endpoint beginning with a <code>+</code> was added, and every
         endpoint beginning with a <code>-</code> was removed &ndash; or
@@ -35,7 +35,7 @@ with open("web/zola/static/changes") as f:
                 break
 
             html_out += f'<div id="changes-date-{line}" class="text-sm mt-3">{line}</div>\n'
-            html_out += f'<ul id="changes-data-{line}" class="text-xs ml-3">\n'
+            html_out += f'<ul id="changes-data-{line}" class="changes-list text-xs ml-3">\n'
             data_tags_open = True
 
         else:
