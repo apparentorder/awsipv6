@@ -149,8 +149,8 @@ def get_all_regions(botocore_session, use_test_data=False):
     return all_regions
 
 
-# ~8 hostnames in flight, A and AAAA together. Collection time is DNS-bound.
-_DNS_WORKERS = 16
+# ~4 hostnames in flight, A and AAAA together. Collection time is DNS-bound.
+_DNS_WORKERS = 8
 _DNS_POOL = ThreadPoolExecutor(max_workers=_DNS_WORKERS)
 
 # Permanent "no address of this family" answers from getaddrinfo.
