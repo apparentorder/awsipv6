@@ -20,10 +20,12 @@ import urllib
 import botocore.session
 import botocore.exceptions
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import ipaddress
 import json
 import socket
 import sys
 import time
+
 
 
 # Service blacklist - services that require additional parameters
@@ -162,6 +164,20 @@ _NO_ADDRESS = {
     getattr(socket, "EAI_FAMILY", socket.EAI_NONAME),
 }
 
+# macOS treats flags=0 as AI_V4MAPPED_CFG|AI_ADDRCONFIG.
+_GAI_FLAGS = socket.AI_NUMERICSERV
+
+
+def _address_matches(family, sockaddr):
+    """True if sockaddr is a real address of the requested family."""
+    try:
+        ip = ipaddress.ip_address(sockaddr[0].split("%", 1)[0])
+    except ValueError:
+        return False
+    if family == socket.AF_INET6:
+        return ip.version == 6 and ip.ipv4_mapped is None
+    return ip.version == 4
+
 
 def _family_resolves(hostname, family, attempts=4):
     """Return True if hostname has addresses of this family.
@@ -173,9 +189,10 @@ def _family_resolves(hostname, family, attempts=4):
     last_error = None
     for attempt in range(attempts):
         try:
-            return bool(socket.getaddrinfo(
-                hostname, 443, family, socket.SOCK_STREAM
-            ))
+            infos = socket.getaddrinfo(
+                hostname, 443, family, socket.SOCK_STREAM, 0, _GAI_FLAGS
+            )
+            return any(_address_matches(family, info[4]) for info in infos)
         except socket.gaierror as exc:
             if exc.errno in _NO_ADDRESS:
                 return False
