@@ -232,6 +232,7 @@ def resolve_hostnames(hostnames):
     if not unique:
         return cache
 
+    print(f"Resolving {len(unique)} unique hostnames ...")
     pending = {}
     partial = {
         hostname: {
@@ -241,6 +242,7 @@ def resolve_hostnames(hostnames):
         }
         for hostname in unique
     }
+    waiting = {hostname: 2 for hostname in unique}
     for hostname in unique:
         pending[_DNS_POOL.submit(_family_resolves, hostname, socket.AF_INET)] = (
             hostname, "has_ipv4"
@@ -249,9 +251,15 @@ def resolve_hostnames(hostnames):
             hostname, "has_ipv6"
         )
 
+    done = 0
     for fut in as_completed(pending):
         hostname, key = pending[fut]
         partial[hostname][key] = fut.result()
+        waiting[hostname] -= 1
+        if waiting[hostname] == 0:
+            done += 1
+            if done % 500 == 0 or done == len(unique):
+                print(f"Resolved {done}/{len(unique)} hostnames")
 
     for hostname, result in partial.items():
         if not result["has_ipv4"] and not result["has_ipv6"]:
@@ -341,8 +349,8 @@ def collect_endpoints(botocore_session, use_test_data=False):
 
     pending = []
     hostnames = []
+    print("Collecting hostnames ...")
     for service_name in sorted(all_services):
-        print(f'* {service_name} ...')
         for region_name, region_data in all_regions.items():
             partition_name = region_data['partition']
 
@@ -372,8 +380,6 @@ def collect_endpoints(botocore_session, use_test_data=False):
             hostnames.append(hostname_default)
             hostnames.append(hostname_dualstack)
 
-    unique_count = len({hostname for hostname in hostnames if hostname})
-    print(f"Resolving {unique_count} unique hostnames ...")
     dns = resolve_hostnames(hostnames)
 
     for service_name, partition_name, region_name, hostname_default, hostname_dualstack in pending:
