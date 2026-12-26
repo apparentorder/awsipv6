@@ -168,17 +168,6 @@ _NO_ADDRESS = {
 _GAI_FLAGS = socket.AI_NUMERICSERV
 
 
-def _address_matches(family, sockaddr):
-    """True if sockaddr is a real address of the requested family."""
-    try:
-        ip = ipaddress.ip_address(sockaddr[0].split("%", 1)[0])
-    except ValueError:
-        return False
-    if family == socket.AF_INET6:
-        return ip.version == 6 and ip.ipv4_mapped is None
-    return ip.version == 4
-
-
 def _family_resolves(hostname, family, attempts=4):
     """Return True if hostname has addresses of this family.
 
@@ -192,7 +181,12 @@ def _family_resolves(hostname, family, attempts=4):
             infos = socket.getaddrinfo(
                 hostname, 443, family, socket.SOCK_STREAM, 0, _GAI_FLAGS
             )
-            return any(_address_matches(family, info[4]) for info in infos)
+            if family == socket.AF_INET6:
+                return any(
+                    ipaddress.ip_address(info[4][0]).ipv4_mapped is None
+                    for info in infos
+                )
+            return bool(infos)
         except socket.gaierror as exc:
             if exc.errno in _NO_ADDRESS:
                 return False
