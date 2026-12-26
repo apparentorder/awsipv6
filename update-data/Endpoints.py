@@ -20,7 +20,6 @@ import urllib
 import botocore.session
 import botocore.exceptions
 from concurrent.futures import ThreadPoolExecutor, as_completed
-import ipaddress
 import json
 import socket
 import sys
@@ -164,10 +163,6 @@ _NO_ADDRESS = {
     getattr(socket, "EAI_FAMILY", socket.EAI_NONAME),
 }
 
-# macOS treats flags=0 as AI_V4MAPPED_CFG|AI_ADDRCONFIG.
-_GAI_FLAGS = socket.AI_NUMERICSERV
-
-
 def _family_resolves(hostname, family, attempts=4):
     """Return True if hostname has addresses of this family.
 
@@ -178,15 +173,10 @@ def _family_resolves(hostname, family, attempts=4):
     last_error = None
     for attempt in range(attempts):
         try:
-            infos = socket.getaddrinfo(
-                hostname, 443, family, socket.SOCK_STREAM, 0, _GAI_FLAGS
-            )
-            if family == socket.AF_INET6:
-                return any(
-                    ipaddress.ip_address(info[4][0]).ipv4_mapped is None
-                    for info in infos
-                )
-            return bool(infos)
+            # Nonzero flags: macOS otherwise maps IPv4-only names to ::ffff:.
+            return bool(socket.getaddrinfo(
+                hostname, 443, family, socket.SOCK_STREAM, 0, socket.AI_NUMERICSERV
+            ))
         except socket.gaierror as exc:
             if exc.errno in _NO_ADDRESS:
                 return False
