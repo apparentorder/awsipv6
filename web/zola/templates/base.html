@@ -29,7 +29,7 @@
 <a href="#main-content" class="skip-link">Skip to content</a>
 <div class="site-chrome sticky top-0">
 	<header class="nav-header">{{ config.title }}</header>
-	<nav class="site-nav" hx-boost="true" hx-push-url="true" data-nav-close>
+	<nav class="site-nav" hx-boost:inherited="true" hx-push-url:inherited="true" data-nav-close>
 		<button class="nav-toggle md:hidden" aria-label="Toggle navigation" hx-on:click="document.getElementById('nav-content').classList.toggle('hidden')">
 			☰ Navigation
 		</button>

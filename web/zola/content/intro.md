@@ -37,7 +37,7 @@ This site provides up-to-date technical information to get you started with IPv6
 
 ## Topics
 
-<div hx-boost="true">
+<div hx-boost:inherited="true">
 
 ### Service API Endpoints
 
