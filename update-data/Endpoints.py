@@ -57,6 +57,10 @@ TEST_REGIONS = {
         "description": "euw1",
         "partition": "aws",
     },
+    "eusc-de-east-1": {
+        "description": "eusc-de-e1",
+        "partition": "aws-eusc",
+    },
     "il-central-1": {
         "description": "ilc1",
         "partition": "aws",

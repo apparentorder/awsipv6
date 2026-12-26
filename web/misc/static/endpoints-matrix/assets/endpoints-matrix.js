@@ -365,6 +365,26 @@ function initMatrixTooltipDelegation() {
     }
 }
 
+const DEFAULT_REGIONS = [
+    'ap-southeast-2',
+    'ca-central-1',
+    'cn-north-1',
+    'eu-central-1',
+    'eusc-de-east-1',
+    'il-central-1',
+    'us-east-1',
+    'us-gov-west-1',
+    'us-west-1',
+];
+const PREVIOUS_DEFAULT_REGIONS = DEFAULT_REGIONS.filter((r) => r !== 'eusc-de-east-1');
+
+function sameRegionSet(a, b) {
+    if (!Array.isArray(a) || a.length !== b.length) return false;
+    const left = [...a].sort();
+    const right = [...b].sort();
+    return left.every((region, i) => region === right[i]);
+}
+
 function setSelectedRegions(regionList) {
     try {
         if (!Array.isArray(regionList)) {
@@ -374,17 +394,8 @@ function setSelectedRegions(regionList) {
         regionList = undefined;
     }
 
-    if (!regionList || !Array.isArray(regionList) || regionList.length === 0) {
-        regionList = [
-            'ap-southeast-2',
-            'ca-central-1',
-            'cn-north-1',
-            'eu-central-1',
-            'il-central-1',
-            'us-east-1',
-            'us-gov-west-1',
-            'us-west-1',
-        ];
+    if (!regionList || !Array.isArray(regionList) || regionList.length === 0 || sameRegionSet(regionList, PREVIOUS_DEFAULT_REGIONS)) {
+        regionList = DEFAULT_REGIONS;
     }
 
     this.selectedRegions = [...new Set(regionList.filter((r) => r in this.allRegions))];
