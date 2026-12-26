@@ -391,6 +391,7 @@ code {
 #matrix-table-body td {
   border: 1px dotted var(--border);
   padding: 0.05rem 0.2rem;
+  text-align: center;
 }
 
 .matrix-region-desc {
