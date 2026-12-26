@@ -380,6 +380,7 @@ function setSelectedRegions(regionList) {
             'ca-central-1',
             'cn-north-1',
             'eu-central-1',
+            'eusc-de-east-1',
             'il-central-1',
             'us-east-1',
             'us-gov-west-1',
