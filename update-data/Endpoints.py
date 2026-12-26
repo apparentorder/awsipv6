@@ -173,8 +173,9 @@ def _family_resolves(hostname, family, attempts=4):
     last_error = None
     for attempt in range(attempts):
         try:
+            # Nonzero flags: macOS otherwise maps IPv4-only names to ::ffff:.
             return bool(socket.getaddrinfo(
-                hostname, 443, family, socket.SOCK_STREAM
+                hostname, 443, family, socket.SOCK_STREAM, 0, socket.AI_NUMERICSERV
             ))
         except socket.gaierror as exc:
             if exc.errno in _NO_ADDRESS:
