@@ -216,56 +216,11 @@ def resolve_endpoint(hostname):
     return result
 
 
-_FAMILY = {
-    "has_ipv4": socket.AF_INET,
-    "has_ipv6": socket.AF_INET6,
-}
-_FAMILY_LABEL = {
-    "has_ipv4": "A",
-    "has_ipv6": "AAAA",
-}
-
-
-def dns_cache_from_endpoints(endpoints):
-    """Map hostname -> previous DNS result from a published endpoint list."""
-    cache = {}
-    for endpoint in endpoints:
-        for key in ("endpoint_default", "endpoint_dualstack"):
-            item = endpoint.get(key) or {}
-            hostname = item.get("hostname")
-            if hostname:
-                cache[hostname] = {
-                    "hostname": hostname,
-                    "has_ipv4": bool(item.get("has_ipv4")),
-                    "has_ipv6": bool(item.get("has_ipv6")),
-                }
-    return cache
-
-
-def _collect_lookups(pending, partial, waiting, total, done):
-    """Drain lookup futures. Return failed (hostname, key, error) triples."""
-    failures = []
-    for fut in as_completed(pending):
-        hostname, key = pending[fut]
-        try:
-            partial[hostname][key] = fut.result()
-        except socket.gaierror as exc:
-            failures.append((hostname, key, exc))
-            print(f"WARNING: {hostname} {_FAMILY_LABEL[key]} lookup failed: {exc}")
-        waiting[hostname] -= 1
-        if waiting[hostname] == 0:
-            done += 1
-            if done % 500 == 0 or done == total:
-                print(f"Resolved {done}/{total} hostnames")
-    return failures, done
-
-
 def resolve_hostnames(hostnames, previous_dns=None):
     """Resolve unique hostnames with a bounded worker pool.
 
     Returns a dict mapping hostname -> resolve_endpoint() result.
-    Persistent lookup failures reuse previous_dns when that hostname is
-    present; otherwise the run fails after the queue finishes.
+    A failed lookup keeps the previous result for that hostname when known.
     """
     previous_dns = previous_dns or {}
     cache = {
@@ -290,6 +245,7 @@ def resolve_hostnames(hostnames, previous_dns=None):
         for hostname in unique
     }
     waiting = {hostname: 2 for hostname in unique}
+    failed = set()
     for hostname in unique:
         pending[_DNS_POOL.submit(_family_resolves, hostname, socket.AF_INET)] = (
             hostname, "has_ipv4"
@@ -298,40 +254,28 @@ def resolve_hostnames(hostnames, previous_dns=None):
             hostname, "has_ipv6"
         )
 
-    failures, done = _collect_lookups(
-        pending, partial, waiting, len(unique), 0
-    )
+    done = 0
+    for fut in as_completed(pending):
+        hostname, key = pending[fut]
+        try:
+            partial[hostname][key] = fut.result()
+        except socket.gaierror as exc:
+            failed.add(hostname)
+            family = "A" if key == "has_ipv4" else "AAAA"
+            print(f"WARNING: {hostname} {family} lookup failed: {exc}")
+        waiting[hostname] -= 1
+        if waiting[hostname] == 0:
+            done += 1
+            if done % 500 == 0 or done == len(unique):
+                print(f"Resolved {done}/{len(unique)} hostnames")
 
-    if failures:
-        print(f"Retrying {len(failures)} failed lookups ...")
-        retry = {}
-        retry_waiting = {hostname: 0 for hostname in unique}
-        for hostname, key, _exc in failures:
-            retry[_DNS_POOL.submit(
-                _family_resolves, hostname, _FAMILY[key]
-            )] = (hostname, key)
-            retry_waiting[hostname] += 1
-        failures, _done = _collect_lookups(
-            retry, partial, retry_waiting, len(unique), done
-        )
-
-    unresolved = []
-    for hostname, key, exc in failures:
+    for hostname in failed:
         previous = previous_dns.get(hostname)
         if previous is not None:
-            partial[hostname][key] = previous[key]
-            print(
-                f"WARNING: keeping previous {_FAMILY_LABEL[key]} result "
-                f"for {hostname}"
-            )
+            partial[hostname] = dict(previous)
+            print(f"WARNING: keeping previous DNS result for {hostname}")
         else:
-            unresolved.append(f"{hostname} {_FAMILY_LABEL[key]}: {exc}")
-
-    if unresolved:
-        raise RuntimeError(
-            "DNS lookups failed with no previous result:\n"
-            + "\n".join(unresolved)
-        )
+            print(f"WARNING: no previous DNS result for {hostname}")
 
     for hostname, result in partial.items():
         if not result["has_ipv4"] and not result["has_ipv6"]:
@@ -540,7 +484,6 @@ __all__ = [
     'get_all_regions',
     'resolve_endpoint',
     'resolve_hostnames',
-    'dns_cache_from_endpoints',
     'get_service_hostname',
     'collect_endpoints',
     'calculate_stats',

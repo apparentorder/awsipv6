@@ -22,7 +22,6 @@ import botocore
 import sqlite3
 from Endpoints import (
     collect_endpoints,
-    dns_cache_from_endpoints,
     get_all_regions,
     get_botocore_session,
     load_endpoints_from_json,
@@ -45,7 +44,16 @@ prev_path = os.environ.get(
     "AWSIPV6_PREV_ENDPOINTS", "/tmp/awsipv6-endpoints-prev.json"
 )
 if os.path.exists(prev_path):
-    previous_dns = dns_cache_from_endpoints(load_endpoints_from_json(prev_path))
+    for endpoint in load_endpoints_from_json(prev_path):
+        for key in ("endpoint_default", "endpoint_dualstack"):
+            item = endpoint.get(key) or {}
+            hostname = item.get("hostname")
+            if hostname:
+                previous_dns[hostname] = {
+                    "hostname": hostname,
+                    "has_ipv4": bool(item.get("has_ipv4")),
+                    "has_ipv6": bool(item.get("has_ipv6")),
+                }
 
 # Collect all endpoints into a list
 endpoints = list(collect_endpoints(
