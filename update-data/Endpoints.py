@@ -269,22 +269,23 @@ def resolve_hostnames(hostnames, previous_dns=None):
             )
         waiting[hostname] -= 1
         if waiting[hostname] == 0:
-            if hostname in failed:
-                previous = previous_dns.get(hostname)
-                if previous is not None:
-                    partial[hostname] = dict(previous)
-                    print(
-                        f"WARNING: keeping previous DNS result for {hostname}",
-                        file=sys.stderr,
-                    )
-                else:
-                    print(
-                        f"WARNING: no previous DNS result for {hostname}",
-                        file=sys.stderr,
-                    )
             done += 1
             if done % 500 == 0 or done == len(unique):
                 print(f"Resolved {done}/{len(unique)} hostnames")
+
+    for hostname in failed:
+        previous = previous_dns.get(hostname)
+        if previous is not None:
+            partial[hostname] = dict(previous)
+            print(
+                f"WARNING: keeping previous DNS result for {hostname}",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                f"WARNING: no previous DNS result for {hostname}",
+                file=sys.stderr,
+            )
 
     for hostname, result in partial.items():
         if not result["has_ipv4"] and not result["has_ipv6"]:
