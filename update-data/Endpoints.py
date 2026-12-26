@@ -18,6 +18,7 @@ from botocore.regions import EndpointResolver
 import urllib
 import botocore.session
 import botocore.exceptions
+from concurrent.futures import ThreadPoolExecutor
 import json
 import socket
 import time
@@ -147,6 +148,9 @@ def get_all_regions(botocore_session, use_test_data=False):
     return all_regions
 
 
+# A and AAAA lookups run together; collection time is DNS-bound.
+_DNS_POOL = ThreadPoolExecutor(max_workers=2)
+
 # Permanent "no address of this family" answers from getaddrinfo.
 _NO_ADDRESS = {
     socket.EAI_NONAME,
@@ -198,8 +202,10 @@ def resolve_endpoint(hostname):
     if hostname is None:
         return result
 
-    result["has_ipv4"] = _family_resolves(hostname, socket.AF_INET)
-    result["has_ipv6"] = _family_resolves(hostname, socket.AF_INET6)
+    fut_ipv4 = _DNS_POOL.submit(_family_resolves, hostname, socket.AF_INET)
+    fut_ipv6 = _DNS_POOL.submit(_family_resolves, hostname, socket.AF_INET6)
+    result["has_ipv4"] = fut_ipv4.result()
+    result["has_ipv6"] = fut_ipv6.result()
 
     # If neither IP version resolved, clear hostname
     if not result["has_ipv4"] and not result["has_ipv6"]:
