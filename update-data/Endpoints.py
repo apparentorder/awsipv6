@@ -9,6 +9,7 @@ Functions:
 - get_available_services: Get list of available AWS services
 - get_all_regions: Get all AWS regions with partition info
 - resolve_endpoint: Resolve hostname and detect IPv4/IPv6 support
+- resolve_hostnames: Resolve unique hostnames with a bounded worker pool
 - get_service_hostname: Get service endpoint hostname via botocore
 - collect_endpoints: Generator that yields endpoint data dicts
 - calculate_stats: Calculate statistics from endpoint list
@@ -18,7 +19,7 @@ from botocore.regions import EndpointResolver
 import urllib
 import botocore.session
 import botocore.exceptions
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import socket
 import time
@@ -148,8 +149,9 @@ def get_all_regions(botocore_session, use_test_data=False):
     return all_regions
 
 
-# A and AAAA lookups run together; collection time is DNS-bound.
-_DNS_POOL = ThreadPoolExecutor(max_workers=2)
+# ~8 hostnames in flight, A and AAAA together. Collection time is DNS-bound.
+_DNS_WORKERS = 16
+_DNS_POOL = ThreadPoolExecutor(max_workers=_DNS_WORKERS)
 
 # Permanent "no address of this family" answers from getaddrinfo.
 _NO_ADDRESS = {
@@ -212,6 +214,51 @@ def resolve_endpoint(hostname):
         result["hostname"] = None
 
     return result
+
+
+def resolve_hostnames(hostnames):
+    """Resolve unique hostnames with a bounded worker pool.
+
+    Returns a dict mapping hostname -> resolve_endpoint() result.
+    """
+    cache = {
+        None: {
+            "hostname": None,
+            "has_ipv4": False,
+            "has_ipv6": False,
+        }
+    }
+    unique = sorted({hostname for hostname in hostnames if hostname})
+    if not unique:
+        return cache
+
+    pending = {}
+    partial = {
+        hostname: {
+            "hostname": hostname,
+            "has_ipv4": False,
+            "has_ipv6": False,
+        }
+        for hostname in unique
+    }
+    for hostname in unique:
+        pending[_DNS_POOL.submit(_family_resolves, hostname, socket.AF_INET)] = (
+            hostname, "has_ipv4"
+        )
+        pending[_DNS_POOL.submit(_family_resolves, hostname, socket.AF_INET6)] = (
+            hostname, "has_ipv6"
+        )
+
+    for fut in as_completed(pending):
+        hostname, key = pending[fut]
+        partial[hostname][key] = fut.result()
+
+    for hostname, result in partial.items():
+        if not result["has_ipv4"] and not result["has_ipv6"]:
+            result["hostname"] = None
+        cache[hostname] = result
+
+    return cache
 
 
 def get_service_hostname(service_name, region_name, botocore_session, use_dualstack=False):
@@ -292,7 +339,10 @@ def collect_endpoints(botocore_session, use_test_data=False):
         if partition not in botocore_endpoint_resolver._UNSUPPORTED_DUALSTACK_PARTITIONS:
             botocore_endpoint_resolver._UNSUPPORTED_DUALSTACK_PARTITIONS.append(partition)
 
+    pending = []
+    hostnames = []
     for service_name in sorted(all_services):
+        print(f'* {service_name} ...')
         for region_name, region_data in all_regions.items():
             partition_name = region_data['partition']
 
@@ -300,34 +350,40 @@ def collect_endpoints(botocore_session, use_test_data=False):
             service_regions = botocore_session.get_available_regions(service_name, partition_name)
 
             if len(service_regions) > 0 and region_name not in service_regions:
-                # Service not available in this region
-                endpoint_default = resolve_endpoint(None)
-                endpoint_dualstack = resolve_endpoint(None)
+                hostname_default = None
+                hostname_dualstack = None
             else:
-                # Get default endpoint
                 hostname_default = get_service_hostname(
                     service_name, region_name, botocore_session, use_dualstack=False
                 )
-                endpoint_default = resolve_endpoint(hostname_default)
-
-                # Get dualstack endpoint (if different)
                 hostname_dualstack = get_service_hostname(
                     service_name, region_name, botocore_session, use_dualstack=True
                 )
+                if hostname_dualstack == hostname_default:
+                    hostname_dualstack = None
 
-                if hostname_dualstack != hostname_default:
-                    endpoint_dualstack = resolve_endpoint(hostname_dualstack)
-                else:
-                    # Same as default or not supported
-                    endpoint_dualstack = resolve_endpoint(None)
+            pending.append((
+                service_name,
+                partition_name,
+                region_name,
+                hostname_default,
+                hostname_dualstack,
+            ))
+            hostnames.append(hostname_default)
+            hostnames.append(hostname_dualstack)
 
-            yield {
-                'service': service_name,
-                'partition': partition_name,
-                'region': region_name,
-                'endpoint_default': endpoint_default,
-                'endpoint_dualstack': endpoint_dualstack,
-            }
+    unique_count = len({hostname for hostname in hostnames if hostname})
+    print(f"Resolving {unique_count} unique hostnames ...")
+    dns = resolve_hostnames(hostnames)
+
+    for service_name, partition_name, region_name, hostname_default, hostname_dualstack in pending:
+        yield {
+            'service': service_name,
+            'partition': partition_name,
+            'region': region_name,
+            'endpoint_default': dict(dns[hostname_default]),
+            'endpoint_dualstack': dict(dns[hostname_dualstack]),
+        }
 
 
 def calculate_stats(endpoints):
@@ -405,6 +461,7 @@ __all__ = [
     'get_available_services',
     'get_all_regions',
     'resolve_endpoint',
+    'resolve_hostnames',
     'get_service_hostname',
     'collect_endpoints',
     'calculate_stats',
