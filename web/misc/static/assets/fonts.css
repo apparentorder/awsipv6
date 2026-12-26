@@ -1,35 +1,64 @@
 /*
- * Amazon Ember. Per Usage Guidelines: "To include these designs in your work
- * there are no licenses payments, no royalties, no copyright or attribution
- * notices required."
+ * IBM Plex Sans and IBM Plex Mono.
+ * Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"
+ * Licensed under the SIL Open Font License, Version 1.1.
+ * See assets/OFL.txt.
  *
- * Subsetted for web use - only includes Latin characters.
+ * Subsetted for web use - Latin characters.
  */
 
 @font-face {
-    font-family: Amazon Ember;
+    font-family: "IBM Plex Sans";
     font-style: normal;
     font-weight: 400;
-    src: url("ember-rg.woff2") format("woff2");
+    font-display: swap;
+    src: url("ibm-plex-sans-latin-400-normal.woff2") format("woff2");
 }
 
 @font-face {
-    font-family: Amazon Ember;
+    font-family: "IBM Plex Sans";
     font-style: italic;
     font-weight: 400;
-    src: url("ember-rg-it.woff2") format("woff2");
+    font-display: swap;
+    src: url("ibm-plex-sans-latin-400-italic.woff2") format("woff2");
 }
 
 @font-face {
-    font-family: Amazon Ember;
+    font-family: "IBM Plex Sans";
     font-style: normal;
     font-weight: 700;
-    src: url("ember-bd.woff2") format("woff2");
+    font-display: swap;
+    src: url("ibm-plex-sans-latin-700-normal.woff2") format("woff2");
 }
 
 @font-face {
-    font-family: Amazon Ember;
+    font-family: "IBM Plex Sans";
     font-style: italic;
     font-weight: 700;
-    src: url("ember-bd-it.woff2") format("woff2");
+    font-display: swap;
+    src: url("ibm-plex-sans-latin-700-italic.woff2") format("woff2");
+}
+
+@font-face {
+    font-family: "IBM Plex Mono";
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: url("ibm-plex-mono-latin-400-normal.woff2") format("woff2");
+}
+
+@font-face {
+    font-family: "IBM Plex Mono";
+    font-style: italic;
+    font-weight: 400;
+    font-display: swap;
+    src: url("ibm-plex-mono-latin-400-italic.woff2") format("woff2");
+}
+
+@font-face {
+    font-family: "IBM Plex Mono";
+    font-style: normal;
+    font-weight: 500;
+    font-display: swap;
+    src: url("ibm-plex-mono-latin-500-normal.woff2") format("woff2");
 }

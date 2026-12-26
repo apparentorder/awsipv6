@@ -1,52 +1,56 @@
 #!/bin/sh
-# Generate subsetted Amazon Ember fonts for the website
-# Run this script when updating fonts: bash scripts/subset-fonts.sh
+# Generate subsetted IBM Plex fonts for the website.
+# Run when updating fonts: bash scripts/subset-fonts.sh
 
 set -e
 
-# Install fonttools if needed
 pip install -q fonttools brotli
+export PATH="$HOME/.local/bin:$PATH"
 
-# Download from
-# https://developer.amazon.com/en-US/alexa/branding/echo-guidelines/identity-guidelines/typography
-# Per Usage Guidelines: "To include these designs in your work there are no licenses payments,
-# no royalties, no copyright or attribution notices required."
-FONT_DIR="Amazon_Typefaces_Complete_Font_Set_Mar2020/Ember"
+FONT_DIR="${FONT_DIR:-IBM_Plex_fonts}"
 OUTPUT_DIR="web/misc/static/assets"
+SANS_BASE="https://raw.githubusercontent.com/IBM/plex/master/packages/plex-sans/fonts/complete/ttf"
+MONO_BASE="https://raw.githubusercontent.com/IBM/plex/master/packages/plex-mono/fonts/complete/ttf"
 
-# Characters needed for the website (basic Latin + Latin extended)
-# Format: use hex strings without 'U+' prefix for ranges
+# Basic Latin + Latin extended
 UNICODES="0020-007E,00A0-00FF,0100-017F,0180-024F"
 
-echo "Generating subsetted Amazon Ember fonts..."
+mkdir -p "$FONT_DIR" "$OUTPUT_DIR"
 
-# Regular (400)
-pyftsubset "$FONT_DIR/AmazonEmber_Rg.ttf" \
-    --flavor=woff2 \
-    --layout-features='*' \
-    --unicodes="$UNICODES" \
-    --output-file="$OUTPUT_DIR/ember-rg.woff2"
+download_font() {
+    url="$1"
+    dest="$2"
+    if ! test -f "$dest"; then
+        echo "Downloading $(basename "$dest")..."
+        curl -fsSL -o "$dest" "$url"
+    fi
+}
 
-# Italic (400)
-pyftsubset "$FONT_DIR/AmazonEmber_RgIt.ttf" \
-    --flavor=woff2 \
-    --layout-features='*' \
-    --unicodes="$UNICODES" \
-    --output-file="$OUTPUT_DIR/ember-rg-it.woff2"
+download_font "$SANS_BASE/IBMPlexSans-Regular.ttf" "$FONT_DIR/IBMPlexSans-Regular.ttf"
+download_font "$SANS_BASE/IBMPlexSans-Italic.ttf" "$FONT_DIR/IBMPlexSans-Italic.ttf"
+download_font "$SANS_BASE/IBMPlexSans-Bold.ttf" "$FONT_DIR/IBMPlexSans-Bold.ttf"
+download_font "$SANS_BASE/IBMPlexSans-BoldItalic.ttf" "$FONT_DIR/IBMPlexSans-BoldItalic.ttf"
+download_font "$MONO_BASE/IBMPlexMono-Regular.ttf" "$FONT_DIR/IBMPlexMono-Regular.ttf"
+download_font "$MONO_BASE/IBMPlexMono-Medium.ttf" "$FONT_DIR/IBMPlexMono-Medium.ttf"
+download_font "$MONO_BASE/IBMPlexMono-Italic.ttf" "$FONT_DIR/IBMPlexMono-Italic.ttf"
 
-# Bold (700)
-pyftsubset "$FONT_DIR/AmazonEmber_Bd.ttf" \
-    --flavor=woff2 \
-    --layout-features='*' \
-    --unicodes="$UNICODES" \
-    --output-file="$OUTPUT_DIR/ember-bd.woff2"
+subset() {
+    pyftsubset "$1" \
+        --flavor=woff2 \
+        --layout-features='*' \
+        --unicodes="$UNICODES" \
+        --output-file="$2"
+}
 
-# Bold Italic (700)
-pyftsubset "$FONT_DIR/AmazonEmber_BdIt.ttf" \
-    --flavor=woff2 \
-    --layout-features='*' \
-    --unicodes="$UNICODES" \
-    --output-file="$OUTPUT_DIR/ember-bd-it.woff2"
+echo "Generating subsetted IBM Plex fonts..."
+
+subset "$FONT_DIR/IBMPlexSans-Regular.ttf" "$OUTPUT_DIR/ibm-plex-sans-latin-400-normal.woff2"
+subset "$FONT_DIR/IBMPlexSans-Italic.ttf" "$OUTPUT_DIR/ibm-plex-sans-latin-400-italic.woff2"
+subset "$FONT_DIR/IBMPlexSans-Bold.ttf" "$OUTPUT_DIR/ibm-plex-sans-latin-700-normal.woff2"
+subset "$FONT_DIR/IBMPlexSans-BoldItalic.ttf" "$OUTPUT_DIR/ibm-plex-sans-latin-700-italic.woff2"
+subset "$FONT_DIR/IBMPlexMono-Regular.ttf" "$OUTPUT_DIR/ibm-plex-mono-latin-400-normal.woff2"
+subset "$FONT_DIR/IBMPlexMono-Italic.ttf" "$OUTPUT_DIR/ibm-plex-mono-latin-400-italic.woff2"
+subset "$FONT_DIR/IBMPlexMono-Medium.ttf" "$OUTPUT_DIR/ibm-plex-mono-latin-500-normal.woff2"
 
 echo "Done! Subsetted fonts saved to $OUTPUT_DIR/"
-ls -la "$OUTPUT_DIR"/ember-*.woff2
+ls -la "$OUTPUT_DIR"/ibm-plex-*.woff2

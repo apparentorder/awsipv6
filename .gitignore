@@ -17,6 +17,7 @@ web/zola/public
 web/zola/static
 web/zola/generated
 
-# Amazon Typefaces (source fonts download package)
+# Source font downloads used by scripts/subset-fonts.sh
 Amazon_Typefaces_Complete_Font_Set_Mar2020
+IBM_Plex_fonts
 

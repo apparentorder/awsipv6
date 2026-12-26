@@ -446,7 +446,7 @@ function loadEndpointsTable() {
         const descrDiv = th.appendChild(document.createElement('div'));
         regionDiv.textContent = region.regionName;
         descrDiv.textContent = region.shortDescription;
-        descrDiv.classList.add('text-xs', 'text-gray-500', 'font-light');
+        descrDiv.classList.add('matrix-region-desc');
     }
 
     const fragment = document.createDocumentFragment();
@@ -539,7 +539,7 @@ function populateRegionDropdown() {
     for (const regionName in this.allRegions) {
         const region = this.allRegions[regionName];
         const label = document.createElement('label');
-        label.className = 'block px-2 py-0 hover:bg-gray-100 cursor-pointer flex items-center text-sm whitespace-nowrap';
+        label.className = 'region-option block px-2 py-0 cursor-pointer flex items-center text-sm whitespace-nowrap';
 
         const checkbox = document.createElement('input');
         checkbox.type = 'checkbox';
@@ -557,11 +557,11 @@ function populateRegionDropdown() {
     }
 
     const buttonContainer = document.createElement('div');
-    buttonContainer.className = 'flex justify-between px-2 py-2 border-t sticky bottom-0 bg-white';
+    buttonContainer.className = 'region-dropdown-actions';
 
     const selectAllBtn = document.createElement('button');
     selectAllBtn.textContent = 'Select all matching';
-    selectAllBtn.className = 'text-xs bg-blue-500 text-white px-2 py-1 rounded hover:bg-blue-600';
+    selectAllBtn.className = 'btn btn-accent';
     selectAllBtn.onclick = () => {
         const visibleLabels = document.querySelectorAll('#region-dropdown label:not([style*="display: none"])');
         visibleLabels.forEach(label => {
@@ -573,7 +573,7 @@ function populateRegionDropdown() {
 
     const resetBtn = document.createElement('button');
     resetBtn.textContent = 'Reset';
-    resetBtn.className = 'text-xs bg-gray-500 text-white px-2 py-1 rounded hover:bg-gray-600';
+    resetBtn.className = 'btn btn-muted';
     resetBtn.onclick = () => {
         setSelectedRegions(null);
         loadEndpointsTable();
