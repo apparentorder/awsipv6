@@ -22,6 +22,7 @@ import botocore.exceptions
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import socket
+import sys
 import time
 
 
@@ -216,11 +217,13 @@ def resolve_endpoint(hostname):
     return result
 
 
-def resolve_hostnames(hostnames):
+def resolve_hostnames(hostnames, previous_dns=None):
     """Resolve unique hostnames with a bounded worker pool.
 
     Returns a dict mapping hostname -> resolve_endpoint() result.
+    A failed lookup keeps the previous result for that hostname when known.
     """
+    previous_dns = previous_dns or {}
     cache = {
         None: {
             "hostname": None,
@@ -243,6 +246,7 @@ def resolve_hostnames(hostnames):
         for hostname in unique
     }
     waiting = {hostname: 2 for hostname in unique}
+    failed = set()
     for hostname in unique:
         pending[_DNS_POOL.submit(_family_resolves, hostname, socket.AF_INET)] = (
             hostname, "has_ipv4"
@@ -254,12 +258,34 @@ def resolve_hostnames(hostnames):
     done = 0
     for fut in as_completed(pending):
         hostname, key = pending[fut]
-        partial[hostname][key] = fut.result()
+        try:
+            partial[hostname][key] = fut.result()
+        except socket.gaierror as exc:
+            failed.add(hostname)
+            family = "A" if key == "has_ipv4" else "AAAA"
+            print(
+                f"WARNING: {hostname} {family} lookup failed: {exc}",
+                file=sys.stderr,
+            )
         waiting[hostname] -= 1
         if waiting[hostname] == 0:
             done += 1
             if done % 500 == 0 or done == len(unique):
                 print(f"Resolved {done}/{len(unique)} hostnames")
+
+    for hostname in failed:
+        previous = previous_dns.get(hostname)
+        if previous is not None:
+            partial[hostname] = dict(previous)
+            print(
+                f"WARNING: keeping previous DNS result for {hostname}",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                f"WARNING: no previous DNS result for {hostname}",
+                file=sys.stderr,
+            )
 
     for hostname, result in partial.items():
         if not result["has_ipv4"] and not result["has_ipv6"]:
@@ -294,7 +320,7 @@ def get_service_hostname(service_name, region_name, botocore_session, use_dualst
             config=config,
         )
     except botocore.exceptions.EndpointVariantError as e:
-        print(f"WARNING:  Resolving {service_name} in {region_name}: {e}")
+        print(f"WARNING:  Resolving {service_name} in {region_name}: {e}", file=sys.stderr)
         return None
 
     # Get any operation to resolve the endpoint
@@ -316,11 +342,14 @@ def get_service_hostname(service_name, region_name, botocore_session, use_dualst
         )
         return urllib.parse.urlparse(result[0]).netloc
     except Exception as e:
-        print(f"ERROR:  Resolving for service {service_name} in {region_name}: {e}")
+        print(
+            f"ERROR:  Resolving for service {service_name} in {region_name}: {e}",
+            file=sys.stderr,
+        )
         return None
 
 
-def collect_endpoints(botocore_session, use_test_data=False):
+def collect_endpoints(botocore_session, use_test_data=False, previous_dns=None):
     """
     Generator that yields endpoint data for all services in all regions.
 
@@ -380,7 +409,7 @@ def collect_endpoints(botocore_session, use_test_data=False):
             hostnames.append(hostname_default)
             hostnames.append(hostname_dualstack)
 
-    dns = resolve_hostnames(hostnames)
+    dns = resolve_hostnames(hostnames, previous_dns=previous_dns)
 
     for service_name, partition_name, region_name, hostname_default, hostname_dualstack in pending:
         yield {
