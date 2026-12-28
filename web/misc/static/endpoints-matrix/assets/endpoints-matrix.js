@@ -120,35 +120,30 @@ let sharedTooltipEl = null;
 let tooltipShowTimer = null;
 let tooltipHideTimer = null;
 let activeTooltipCell = null;
+let tooltipPinned = false;
 let matrixTooltipDelegationReady = false;
 
 function copyToClipboard(text, element) {
     navigator.clipboard.writeText(text).then(() => {
-        if (element) {
-            const originalTitle = element.title;
-            element.title = 'Copied!';
-            element.style.color = '#22c55e';
-            setTimeout(() => {
-                element.title = originalTitle;
-                element.style.color = '';
-            }, 1500);
-        }
+        if (!element) return;
+        const original = element.textContent;
+        element.textContent = 'Copied';
+        setTimeout(() => {
+            element.textContent = original;
+        }, 1500);
     });
 }
 
-function handleCellClick(row, td) {
-    // Build comma-separated list of available hostnames
-    const hostnames = [];
-    if (row.endpoint_default_hostname) {
-        hostnames.push(row.endpoint_default_hostname);
-    }
-    if (row.endpoint_dualstack_hostname && row.endpoint_dualstack_hostname !== row.endpoint_default_hostname) {
-        hostnames.push(row.endpoint_dualstack_hostname);
-    }
-
-    if (hostnames.length > 0) {
-        copyToClipboard(hostnames.join(', '), td);
-    }
+function addCopyButton(cell, hostname) {
+    if (!hostname) return;
+    const button = cell.appendChild(document.createElement('button'));
+    button.type = 'button';
+    button.className = 'btn matrix-copy-btn';
+    button.textContent = 'Copy';
+    button.addEventListener('click', (event) => {
+        event.stopPropagation();
+        copyToClipboard(hostname, button);
+    });
 }
 
 function getSharedTooltip() {
@@ -163,6 +158,7 @@ function getSharedTooltip() {
         clearTooltipTimers();
     });
     tip.addEventListener('pointerleave', (event) => {
+        if (tooltipPinned) return;
         if (activeTooltipCell && event.relatedTarget instanceof Node && activeTooltipCell.contains(event.relatedTarget)) {
             return;
         }
@@ -184,6 +180,7 @@ function clearTooltipTimers() {
 function hideSharedTooltip() {
     clearTooltipTimers();
     activeTooltipCell = null;
+    tooltipPinned = false;
     const tip = document.getElementById('matrix-shared-tooltip');
     if (!tip) return;
     tip.classList.remove('tooltip-visible');
@@ -199,6 +196,17 @@ function positionSharedTooltip(anchorEl) {
     const tip = getSharedTooltip();
     const margin = 8;
     const gap = 8;
+
+    if (window.innerWidth <= 640) {
+        tip.style.top = 'auto';
+        tip.style.bottom = `${margin}px`;
+        tip.style.left = `${margin}px`;
+        tip.style.right = `${margin}px`;
+        return;
+    }
+
+    tip.style.bottom = '';
+    tip.style.right = '';
     const rect = anchorEl.getBoundingClientRect();
     const tipRect = tip.getBoundingClientRect();
 
@@ -239,9 +247,8 @@ function fillSharedTooltip(row) {
 
     const tdDefaultHostname = trDefault.appendChild(document.createElement('td'));
     const codeDefaultHostname = tdDefaultHostname.appendChild(document.createElement('code'));
-    codeDefaultHostname.textContent = row.endpoint_default_hostname;
-    codeDefaultHostname.style.cursor = 'pointer';
-    codeDefaultHostname.onclick = () => copyToClipboard(row.endpoint_default_hostname, codeDefaultHostname);
+    codeDefaultHostname.textContent = row.endpoint_default_hostname || '-';
+    addCopyButton(tdDefaultHostname, row.endpoint_default_hostname);
 
     const tdDefaultExtra = trDefault.appendChild(document.createElement('td'));
 
@@ -266,9 +273,8 @@ function fillSharedTooltip(row) {
 
     const tdDualstackHostname = trDualstack.appendChild(document.createElement('td'));
     const codeDualstackHostname = tdDualstackHostname.appendChild(document.createElement('code'));
-    codeDualstackHostname.textContent = row.endpoint_dualstack_hostname;
-    codeDualstackHostname.style.cursor = 'pointer';
-    codeDualstackHostname.onclick = () => copyToClipboard(row.endpoint_dualstack_hostname, codeDualstackHostname);
+    codeDualstackHostname.textContent = row.endpoint_dualstack_hostname || '-';
+    addCopyButton(tdDualstackHostname, row.endpoint_dualstack_hostname);
 
     const tdDualstackExtra = trDualstack.appendChild(document.createElement('td'));
 
@@ -287,7 +293,7 @@ function fillSharedTooltip(row) {
     }
 }
 
-function showSharedTooltip(td) {
+function showSharedTooltip(td, pinned) {
     const row = matrixCellData.get(td);
     if (!row) return;
 
@@ -301,11 +307,15 @@ function showSharedTooltip(td) {
     positionSharedTooltip(td);
     tip.classList.add('tooltip-visible');
     activeTooltipCell = td;
+    tooltipPinned = !!pinned;
 }
 
 function scheduleShowSharedTooltip(td) {
     clearTimeout(tooltipShowTimer);
-    tooltipShowTimer = setTimeout(() => showSharedTooltip(td), TOOLTIP_SHOW_DELAY_MS);
+    tooltipShowTimer = setTimeout(() => {
+        if (tooltipPinned && activeTooltipCell === td) return;
+        showSharedTooltip(td);
+    }, TOOLTIP_SHOW_DELAY_MS);
 }
 
 function initMatrixTooltipDelegation() {
@@ -340,6 +350,8 @@ function initMatrixTooltipDelegation() {
             tooltipShowTimer = null;
         }
 
+        if (tooltipPinned) return;
+
         if (sharedTooltipEl && event.relatedTarget instanceof Node && sharedTooltipEl.contains(event.relatedTarget)) {
             return;
         }
@@ -349,18 +361,26 @@ function initMatrixTooltipDelegation() {
 
     tbody.addEventListener('click', (event) => {
         const td = event.target.closest('td');
-        if (!td || !tbody.contains(td)) return;
-        const row = matrixCellData.get(td);
-        if (row) handleCellClick(row, td);
+        if (!td || !tbody.contains(td) || !matrixCellData.has(td)) return;
+        showSharedTooltip(td, true);
     });
 
     if (!window.__awsipv6MatrixTooltipWindowBound) {
         window.__awsipv6MatrixTooltipWindowBound = true;
         window.addEventListener('scroll', () => {
-            document.getElementById('matrix-shared-tooltip')?.classList.remove('tooltip-visible');
+            if (!tooltipPinned) {
+                document.getElementById('matrix-shared-tooltip')?.classList.remove('tooltip-visible');
+            }
         }, true);
         window.addEventListener('resize', () => {
             document.getElementById('matrix-shared-tooltip')?.classList.remove('tooltip-visible');
+        });
+        document.addEventListener('click', (event) => {
+            if (!tooltipPinned) return;
+            const tip = document.getElementById('matrix-shared-tooltip');
+            if (tip && tip.contains(event.target)) return;
+            if (activeTooltipCell && activeTooltipCell.contains(event.target)) return;
+            hideSharedTooltip();
         });
     }
 }

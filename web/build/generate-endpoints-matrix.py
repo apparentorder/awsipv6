@@ -13,7 +13,6 @@ html = f'''
                         <input
                             id="services-filter"
                             type="search"
-                            autofocus
                             pattern="[a-z0-9]*"
                             placeholder="Filter services..."
                             hx-on:input="filterServices(this)"
@@ -43,7 +42,7 @@ html = f'''
         <div id="main-content" class="p-4">
             <noscript>This requires JavaScript. Sorry, pal.</noscript>
 
-            <div id="matrix-table-container"></div>
+            <div id="matrix-scroll">
                 <table id="matrix-table" class="data-table">
                     <caption id="matrix-table-caption" class="text-lg font-semibold">
                         <!-- js -->
