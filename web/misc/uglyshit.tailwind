@@ -378,11 +378,21 @@ code {
   width: 100%;
 }
 
+#matrix-scroll {
+  overflow: auto;
+  max-height: calc(100dvh - 16rem);
+  -webkit-overflow-scrolling: touch;
+}
+
 #matrix-table-head th {
   text-align: center;
   padding: 0.1rem 0.25rem;
   font-family: var(--font-mono);
   font-weight: 500;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--bg);
 }
 
 #matrix-table-body tr:nth-child(odd) {
@@ -394,6 +404,21 @@ code {
   font-family: var(--font-mono);
   font-weight: 400;
   padding: 0.05rem 0.3rem;
+}
+
+#matrix-table th:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--bg);
+}
+
+#matrix-table-head th:first-child {
+  z-index: 3;
+}
+
+#matrix-table-body tr:nth-child(odd) th:first-child {
+  background: var(--card);
 }
 
 #matrix-table-body td {
@@ -420,6 +445,7 @@ code {
   text-align: left;
   font-weight: 500;
   padding: 0 0 0.1rem;
+  white-space: nowrap;
 }
 
 .matrix-tooltip-endpoints {
@@ -440,6 +466,43 @@ code {
   font-weight: 500;
   padding: 0 0.15rem;
   border: none;
+}
+
+.matrix-copy-btn {
+  margin-left: 0.35rem;
+  padding: 0.05rem 0.3rem;
+  font-size: 0.65rem;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  #matrix-table th:first-child {
+    max-width: 8.5rem;
+    white-space: normal;
+  }
+
+  #matrix-shared-tooltip {
+    max-width: none;
+  }
+
+  .matrix-tooltip-head {
+    white-space: normal;
+  }
+
+  .matrix-tooltip-endpoints tr {
+    display: block;
+    margin: 0.25rem 0;
+  }
+
+  .matrix-tooltip-endpoints td {
+    display: block;
+    white-space: normal;
+    padding: 0.05rem 0;
+  }
+
+  .matrix-tooltip-endpoints code {
+    word-break: break-all;
+  }
 }
 
 .tooltip-container:hover .tooltip {
